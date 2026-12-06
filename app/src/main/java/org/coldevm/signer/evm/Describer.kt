@@ -239,6 +239,8 @@ class Describer(
             if (token == null) warnings += Risk.WARN to "未知代币合约：名称和小数位无法离线确认，数量按原始整数显示。假冒代币可以使用任何名称。"
         }
         val nativeWithCall = tx.value.signum() > 0
+        // The call is read with a token standard's meaning that nothing offline confirms for this contract.
+        var unverified = token == null
 
         val result: Triple<String, String?, Boolean> = when (sel) {
             SEL_TRANSFER -> {
@@ -261,7 +263,6 @@ class Describer(
                 val huge = !unlimited && v > (token?.let { BigInteger.TEN.pow(it.decimals + 12) } ?: HUGE_RAW)
                 val amountText = if (unlimited) "无限额度" else tokenAmount(v)
                 fields += Field(if (sel == SEL_APPROVE) "授权额度" else "增加额度", amountText, highlight = true, key = true)
-                fields += Field("授权后的额度", if (sel == SEL_APPROVE) "$amountText（直接设定，与现有额度无关）" else "现有额度 + $amountText（现有额度离线无法确认）", key = true)
                 // ERC-721 shares approve(address,uint256): there the second word is a token ID and revoking means
                 // approving the zero address. Only a contract known offline to be ERC-20 gets the ERC-20 reading.
                 if (sel == SEL_APPROVE && token == null && spender == Address.ZERO) {
@@ -273,6 +274,9 @@ class Describer(
                 } else if (sel == SEL_APPROVE && v.signum() == 0) {
                     Triple("撤销授权", "撤销 ${spender.short()} 对 $tokenName 的授权", false)
                 } else {
+                    // Only meaningful under the ERC-20 reading, which is confirmed offline for listed tokens only.
+                    fields += Field(if (token == null) "授权后的额度（如果是 ERC-20）" else "授权后的额度",
+                        if (sel == SEL_APPROVE) "$amountText（直接设定，与现有额度无关）" else "现有额度 + $amountText（现有额度离线无法确认）", key = true)
                     // An approval lets the spender move funds later without another signature: never signed on a glance.
                     extraAck = true
                     if (sel == SEL_APPROVE && token == null)
@@ -310,6 +314,7 @@ class Describer(
                 fields += Field("合约", contract.checksummed + (token?.let { " (${it.symbol})" } ?: ""), highlight = true)
                 fields += Field("从", from.checksummed + (own[from]?.let { " ($it)" } ?: ""))
                 val isToken = token != null && sel == SEL_TRANSFER_FROM
+                if (!isToken) unverified = true
                 val what = if (isToken) tokenAmount(v) else "NFT #$v（或数量 $v）"
                 if (from in own) pay(what, to, if (isToken) null else contract) else {
                     fields += Field("到", to.checksummed, highlight = true)
@@ -325,6 +330,9 @@ class Describer(
                 Triple("合约调用", "调用合约 ${contract.short()}", true)
             }
         }
+        // Decoded but not verified: the arguments are shown, but every such branch is red and needs the tick.
+        if (unverified && !result.third)
+            warnings += Risk.DANGER to "合约 ${contract.checksummed} 不在内置的已核对列表中：上面按标准接口解析的参数只是推测，实际效果取决于合约代码，离线无法确认。"
         if (nativeWithCall && !result.third) {
             warnings += Risk.DANGER to "这笔调用同时向合约转入 ${amount(tx.value, 18)} $symbol，普通代币操作不需要"
             pay("${amount(tx.value, 18)} $symbol", contract, null)

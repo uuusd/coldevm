@@ -145,21 +145,15 @@ class WalletStore(private val context: Context) {
     /** See [StoreRepair]: runs before anything reads the wallet list. */
     private fun repair() {
         val dir = context.noBackupFilesDir
-        val files = dir.list() ?: return  // storage not readable: change nothing
-        // A leftover .tmp is an interrupted save: the complete file (if any) is still in place.
-        files.filter { it.endsWith(".enc.tmp") && StoreRepair.SEED_FILE.matches(it) }.forEach { SeedStore.wipeFile(java.io.File(dir, it)) }
-        val indexed = ids()
-        val stored = files.mapNotNull { StoreRepair.SEED_FILE.matchEntire(it)?.groupValues?.get(1) }.toSet() +
-            SeedStore.aliases().mapNotNull { StoreRepair.KEY_ALIAS.matchEntire(it)?.groupValues?.get(1) } +
-            StoreRepair.idsInSettings(prefs.all.keys)
-        val plan = StoreRepair.plan(indexed, indexed.filter { seedStore(it).exists() }.toSet(), stored)
-        if (plan.dropRecords.isEmpty() && plan.wipeIds.isEmpty()) return
-        val clear = prefs.all.keys.filter { k -> (plan.dropRecords + plan.wipeIds).any { k.startsWith("$it.") } }
-        // Index first, as in delete(): a crash after this leaves only orphans, which the next start wipes.
-        runCatching { prefs.commitOrRestore { clear.forEach { remove(it) }; putString(KEY_IDS, (indexed - plan.dropRecords).joinToString(",")) } }
-            .onFailure { return }
-        plan.wipeIds.forEach { runCatching { SeedStore.forWallet(context, it).wipe() } }
-        cache = null
+        val storage = object : RepairStorage {
+            override val prefs = this@WalletStore.prefs
+            override fun seedFiles() = dir.list()?.toList()
+            override fun keyAliases() = SeedStore.aliases()
+            override fun hasSeed(id: String) = seedStore(id).exists()
+            override fun wipe(id: String) = SeedStore.forWallet(context, id).wipe()
+            override fun wipeTemp(name: String) = SeedStore.wipeFile(java.io.File(dir, name))
+        }
+        if (StoreRepair.run(storage, KEY_IDS)) cache = null
     }
 
     private fun ids(): List<String> = prefs.getString(KEY_IDS, "")!!.split(",").filter { it.isNotEmpty() }

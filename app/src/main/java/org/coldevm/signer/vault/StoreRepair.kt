@@ -30,10 +30,26 @@ private fun SharedPreferences.Editor.putValue(key: String, v: Any?) {
     }
 }
 
+/** What start-up repair needs from the device, so the repair itself can be tested without one. */
+interface RepairStorage {
+    val prefs: SharedPreferences
+    /** File names in the seed directory, or null when it cannot be read (then nothing is changed). */
+    fun seedFiles(): List<String>?
+    fun keyAliases(): List<String>
+    fun hasSeed(id: String): Boolean
+    fun wipe(id: String)
+    fun wipeTemp(name: String)
+    /** The single-wallet seed file or key of version 0.1 still exists. */
+    fun legacyPresent(): Boolean = false
+    /** Version 0.1's record has not been migrated yet: its seed is still in use. */
+    fun legacyUnmigrated(): Boolean = false
+    fun wipeLegacy() {}
+}
+
 /**
  * Start-up repair of the wallet index against the seed files and Keystore keys. Creating writes the seed before the
  * index and deleting removes the index before the seed, so an interrupted operation leaves either a record whose
- * seed is gone (unusable: dropped) or a seed, key or setting no record points to (wiped). Pure, for testing.
+ * seed is gone (unusable: dropped) or a seed, key or setting no record points to (wiped).
  */
 object StoreRepair {
     /** Ids written by [WalletStore.newId]: 8 lowercase hex digits. Legacy names never match. */
@@ -55,4 +71,33 @@ object StoreRepair {
     /** Ids named by setting keys ("<id>.name" and so on). */
     fun idsInSettings(keys: Set<String>): Set<String> =
         keys.mapNotNull { k -> k.substringBefore('.', "").takeIf { ID.matches(it) } }.toSet()
+
+    /**
+     * Runs the repair. Every step is retried at the next start if it fails, and no failure escapes: the wallet list
+     * must open even when the storage misbehaves. Returns true when the index changed.
+     */
+    fun run(s: RepairStorage, idsKey: String): Boolean = runCatching {
+        val files = s.seedFiles() ?: return false
+        // A leftover .tmp is an interrupted save: the complete file (if any) is still in place.
+        files.filter { it.endsWith(".tmp") && SEED_FILE.matches(it) }.forEach { runCatching { s.wipeTemp(it) } }
+        fun indexed() = s.prefs.getString(idsKey, "")!!.split(",").filter { it.isNotEmpty() }
+        val ids = indexed()
+        val stored = files.mapNotNull { SEED_FILE.matchEntire(it)?.groupValues?.get(1) }.toSet() +
+            runCatching { s.keyAliases() }.getOrDefault(emptyList()).mapNotNull { KEY_ALIAS.matchEntire(it)?.groupValues?.get(1) } +
+            idsInSettings(s.prefs.all.keys)
+        val plan = plan(ids, ids.filter { s.hasSeed(it) }.toSet(), stored)
+        var changed = false
+        if (plan.dropRecords.isNotEmpty() || plan.wipeIds.isNotEmpty()) {
+            val clear = s.prefs.all.keys.filter { k -> (plan.dropRecords + plan.wipeIds).any { k.startsWith("$it.") } }
+            // Index first, as in delete(): a crash after this leaves only orphans, which the next start wipes.
+            s.prefs.commitOrRestore { clear.forEach { remove(it) }; putString(idsKey, (ids - plan.dropRecords).joinToString(",")) }
+            changed = true
+            plan.wipeIds.forEach { runCatching { s.wipe(it) } }
+        }
+        // Version 0.1's seed is used by a "<id>.legacy" record or by the unmigrated old record; otherwise it is the
+        // remains of an interrupted delete.
+        if (s.legacyPresent() && !s.legacyUnmigrated() && indexed().none { s.prefs.getBoolean("$it.legacy", false) })
+            runCatching { s.wipeLegacy() }
+        changed
+    }.getOrDefault(false)
 }

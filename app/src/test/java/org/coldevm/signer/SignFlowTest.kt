@@ -110,7 +110,8 @@ class SignFlowTest {
         val data = call("a9059cbb", word(bob), word(BigInteger.valueOf(12_500_000)))
         val r = review(signRequest(eip1559Tx(1, 0, usdtPolygon, BigInteger.ZERO, data, gas = 65000), EvmTx.DATA_TYPED_TRANSACTION))
         assertTrue(r.summary.headlines.single().amount.contains("原始数量"))
-        assertEquals(Risk.WARN, r.summary.worstRisk)
+        // Unverified contract (EVM-R1, round 3): red, needs the tick.
+        assertEquals(Risk.DANGER, r.summary.worstRisk)
     }
 
     @Test fun approvals() {

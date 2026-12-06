@@ -41,10 +41,10 @@ class Audit3RegressionTest {
         assertTrue(s.warnings.any { it.first == Risk.DANGER && it.second.contains("#0") })
     }
 
-    /** EVM-H1: ERC-721 revoke = approve(zero address, id); not red, but the ID and the uncertainty are shown. */
+    /** EVM-H1: ERC-721 revoke = approve(zero address, id); read as a revoke, but red on an unverified contract (round 3). */
     @Test fun unknownContractZeroAddressApprovalIsNftRevoke() {
         val s = approve(nft, Address.ZERO, BigInteger.valueOf(42))
-        assertEquals(Risk.WARN, s.worstRisk)
+        assertEquals(Risk.DANGER, s.worstRisk)
         assertTrue(s.action.startsWith("撤销授权"))
         assertTrue(s.warnings.any { it.second.contains("#42") })
     }
@@ -183,5 +183,33 @@ class Audit3RegressionTest {
         val sel = org.coldevm.signer.evm.Protocols.VAULT_MINT
         val s = reviewGas(spEth, BigInteger.ZERO, 200000, data = call(sel, word(ETHER), word(ACCOUNT0)))
         assertTrue(s.needsAcknowledgement)
+    }
+
+    /** EVM-R1 (round 3): every branch read with an unverified token meaning is red and needs the tick. */
+    @Test fun unverifiedBranchesAreRed() {
+        val cases = listOf(
+            call("a9059cbb", word(bob), word(BigInteger.TEN)),                               // transfer
+            call("23b872dd", word(ACCOUNT0), word(bob), word(BigInteger.ONE)),               // transferFrom
+            call("42842e0e", word(ACCOUNT0), word(bob), word(BigInteger.ONE)),               // safeTransferFrom
+            call("095ea7b3", word(Address.ZERO), word(BigInteger.ONE)),                      // approve(zero, id)
+            call("a22cb465", word(bob), word(BigInteger.ZERO)),                              // setApprovalForAll(false)
+        )
+        for (c in cases) {
+            val s = review(nft, c)
+            assertEquals(Risk.DANGER, s.worstRisk)
+            assertTrue(s.needsAcknowledgement)
+        }
+        // safeTransferFrom on a listed ERC-20 is not a meaning that token has either.
+        assertEquals(Risk.DANGER, review(usdc, call("42842e0e", word(ACCOUNT0), word(bob), word(BigInteger.ONE))).worstRisk)
+        // Listed tokens keep their plain reading.
+        assertEquals(Risk.INFO, review(usdc, call("a9059cbb", word(bob), word(BigInteger.TEN))).worstRisk.let { if (it == Risk.WARN) Risk.INFO else it })
+        assertTrue(!review(usdc, call("095ea7b3", word(bob), word(BigInteger.ZERO))).needsAcknowledgement)
+    }
+
+    /** EVM-R2 (round 3): on an unknown contract the final-allowance field is labelled as the ERC-20 reading only. */
+    @Test fun finalAllowanceOnlyUnderErc20() {
+        assertTrue(approve(nft, bob, BigInteger.ZERO).keyFields.none { it.label.startsWith("授权后的额度") })
+        assertTrue(approve(nft, bob, BigInteger.TEN).keyFields.any { it.label == "授权后的额度（如果是 ERC-20）" })
+        assertTrue(approve(usdc, bob, BigInteger.TEN).keyFields.any { it.label == "授权后的额度" })
     }
 }
