@@ -212,4 +212,11 @@ class Audit3RegressionTest {
         assertTrue(approve(nft, bob, BigInteger.TEN).keyFields.any { it.label == "授权后的额度（如果是 ERC-20）" })
         assertTrue(approve(usdc, bob, BigInteger.TEN).keyFields.any { it.label == "授权后的额度" })
     }
+
+    /** EVM-R2 (round 4): the raw approve argument on an unknown contract is not called an allowance. */
+    @Test fun unknownApproveArgumentLabel() {
+        assertTrue(approve(nft, bob, BigInteger.TEN).keyFields.any { it.label == "第二参数（ERC-20 额度或 NFT 编号）" })
+        assertTrue(approve(nft, bob, BigInteger.TEN).keyFields.none { it.label == "授权额度" })
+        assertTrue(approve(usdc, bob, BigInteger.TEN).keyFields.any { it.label == "授权额度" })
+    }
 }

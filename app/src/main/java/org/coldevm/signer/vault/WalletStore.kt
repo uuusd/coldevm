@@ -30,6 +30,7 @@ class Wallet(
  */
 class WalletStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("wallets", Context.MODE_PRIVATE)
+    private val journal = context.getSharedPreferences("wallet_journal", Context.MODE_PRIVATE)
 
     /** Parsed wallets, rebuilt only after a change: screens read this on every recomposition. */
     @Volatile private var cache: List<Wallet>? = null
@@ -39,7 +40,8 @@ class WalletStore(private val context: Context) {
         reconcileAuthModes()
     }
 
-    val wallets: List<Wallet> get() = cache ?: ids().mapNotNull(::read).also { cache = it }
+    /** Records whose seed file is missing are skipped, never deleted: see [StoreRepair]. */
+    val wallets: List<Wallet> get() = cache ?: ids().filter { seedStore(it).exists() }.mapNotNull(::read).also { cache = it }
 
     val isEmpty: Boolean get() = wallets.isEmpty()
 
@@ -71,8 +73,10 @@ class WalletStore(private val context: Context) {
     fun seedStore(id: String): SeedStore = SeedStore.forWallet(context, id)
 
     /** Encrypts the seed with an authenticated cipher from [SeedStore.newEncryptCipher] and records the wallet. */
+    /** Journalled before the seed is written: an interrupted create is wiped at the next start (see [StoreRepair]). */
     fun create(id: String, name: String, pending: SeedStore.PendingKey, authenticatedCipher: Cipher, seed: ByteArray, pinOnly: Boolean) {
         val keys = EthKeys.derive(seed)
+        Journal.add(journal, id)
         seedStore(id).save(pending, authenticatedCipher, seed)
         try {
             prefs.commitOrRestore {
@@ -86,8 +90,10 @@ class WalletStore(private val context: Context) {
         } catch (e: StorageException) {
             // The wallet is not recorded: remove its encrypted seed and key rather than leave them orphaned.
             seedStore(id).wipe()
+            Journal.remove(journal, id)
             throw e
         }
+        Journal.remove(journal, id)
         cache = null
     }
 
@@ -125,10 +131,18 @@ class WalletStore(private val context: Context) {
 
     fun delete(wallet: Wallet) {
         // Forget the wallet first: if that write fails nothing is lost and the wallet stays usable.
+        // Journalled first, so a delete interrupted after the index write is finished at the next start.
+        Journal.add(journal, wallet.id)
         val gone = prefs.all.keys.filter { it.startsWith("${wallet.id}.") }
-        prefs.commitOrRestore { gone.forEach { remove(it) }; putString(KEY_IDS, (ids() - wallet.id).joinToString(",")) }
-        wallet.seedStore.wipe()
+        try {
+            prefs.commitOrRestore { gone.forEach { remove(it) }; putString(KEY_IDS, (ids() - wallet.id).joinToString(",")) }
+        } catch (e: StorageException) {
+            Journal.remove(journal, wallet.id)
+            throw e
+        }
         cache = null
+        wallet.seedStore.wipe()
+        Journal.remove(journal, wallet.id)
     }
 
     /**
@@ -147,9 +161,8 @@ class WalletStore(private val context: Context) {
         val dir = context.noBackupFilesDir
         val storage = object : RepairStorage {
             override val prefs = this@WalletStore.prefs
+            override val journal = this@WalletStore.journal
             override fun seedFiles() = dir.list()?.toList()
-            override fun keyAliases() = SeedStore.aliases()
-            override fun hasSeed(id: String) = seedStore(id).exists()
             override fun wipe(id: String) = SeedStore.forWallet(context, id).wipe()
             override fun wipeTemp(name: String) = SeedStore.wipeFile(java.io.File(dir, name))
         }
