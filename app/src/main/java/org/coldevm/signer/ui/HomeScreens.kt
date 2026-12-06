@@ -120,7 +120,9 @@ fun WalletScreen(wallet: Wallet, onBack: () -> Unit, onConnect: (ConnectTarget) 
                     Text(wallet.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Label("主指纹 ${wallet.fingerprint.toHex()}")
                     Label(if (wallet.pinOnly) "仅 PIN" else "指纹或 PIN")
-                    Label(if (wallet.strongBox) "StrongBox 安全芯片加密" else "Android Keystore (TEE) 加密")
+                    val protection = remember(wallet.id) { wallet.seedStore.protection() }
+                    if (protection.hardware) Label(protection.label)
+                    else Text(protection.label, color = DangerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -193,6 +195,7 @@ fun ConnectScreen(wallet: Wallet, target: ConnectTarget, onBack: () -> Unit) {
             ConnectTarget.OKX -> "二维码只包含扩展公钥和派生路径，不包含任何私密信息。"
             ConnectTarget.RABBY -> "二维码只包含标准路径 m/44'/60'/0' 的扩展公钥（账户 m/44'/60'/0'/0/n），不包含任何私密信息。Ledger Live 路径请用 OKX。"
         } + "连接后请核对账户 1 的地址：${shortAddress(wallet.accounts[0].address.checksummed)}")
+        Label("隐私提示：扩展公钥能推导出这一组的全部账户地址，拿到它的人可以把这些地址（在所有 EVM 链上）关联到同一个人。它不能用来签名或转账，但不要把它和任何一个账户私钥一起泄露。")
         if (target == ConnectTarget.RABBY) Banner(Risk.WARN, "当前版本只签交易。Rabby / DApp 的消息签名（登录签名、Permit、EIP-712）会被拒绝。")
     }
 }

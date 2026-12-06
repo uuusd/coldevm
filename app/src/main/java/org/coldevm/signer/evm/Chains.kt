@@ -6,27 +6,31 @@ import java.math.BigDecimal
  * A chain this wallet knows by id. Anything else is shown as an unknown chain with a warning.
  * [feeWarn] is the maximum fee (in native units) above which the review warns; 10× that is red.
  */
-class Chain(val id: Long, val name: String, val symbol: String, feeWarn: String, val testnet: Boolean = false) {
+class Chain(
+    val id: Long, val name: String, val symbol: String, feeWarn: String, val testnet: Boolean = false,
+    /** The chain also charges an L1 data fee that is not part of gas limit × price (OP Stack, Scroll). */
+    val l1DataFee: Boolean = false,
+) {
     val feeWarn = BigDecimal(feeWarn)
 }
 
 object Chains {
     private val list = listOf(
         Chain(1, "Ethereum", "ETH", "0.03"),
-        Chain(10, "Optimism", "ETH", "0.01"),
+        Chain(10, "Optimism", "ETH", "0.01", l1DataFee = true),
         Chain(56, "BNB Smart Chain", "BNB", "0.01"),
         Chain(100, "Gnosis", "xDAI", "5"),
         Chain(137, "Polygon", "POL", "10"),
         Chain(196, "X Layer", "OKB", "0.2"),
-        Chain(204, "opBNB", "BNB", "0.01"),
+        Chain(204, "opBNB", "BNB", "0.01", l1DataFee = true),
         Chain(324, "zkSync Era", "ETH", "0.01"),
-        Chain(5000, "Mantle", "MNT", "20"),
-        Chain(8453, "Base", "ETH", "0.01"),
+        Chain(5000, "Mantle", "MNT", "20", l1DataFee = true),
+        Chain(8453, "Base", "ETH", "0.01", l1DataFee = true),
         Chain(42161, "Arbitrum One", "ETH", "0.01"),
         Chain(43114, "Avalanche C-Chain", "AVAX", "0.5"),
         Chain(59144, "Linea", "ETH", "0.01"),
-        Chain(81457, "Blast", "ETH", "0.01"),
-        Chain(534352, "Scroll", "ETH", "0.01"),
+        Chain(81457, "Blast", "ETH", "0.01", l1DataFee = true),
+        Chain(534352, "Scroll", "ETH", "0.01", l1DataFee = true),
         Chain(11155111, "Sepolia 测试网", "SepoliaETH", "1", testnet = true),
     ).associateBy { it.id }
 

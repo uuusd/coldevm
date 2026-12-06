@@ -23,6 +23,9 @@ class Address(bytes: ByteArray) {
     override fun toString() = checksummed
 
     companion object {
+        /** The zero address; ERC-721 approve() to it clears a token's approval. */
+        val ZERO = Address(ByteArray(20))
+
         fun fromPublicKey(encoded: ByteArray): Address =
             Address(Keccak.hash(Secp256k1.uncompressedXY(encoded)).copyOfRange(12, 32))
 

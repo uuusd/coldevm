@@ -128,6 +128,8 @@ object KeystoneUr {
         CborGuard.check(cbor)
         val map = CborDecoder.decode(cbor).singleOrNull() as? CborMap ?: throw IllegalArgumentException("签名请求不是 CBOR map")
         val requestId = (map.get(uint(1)) as? ByteString)?.bytes
+        // Keystone request ids are UUIDs; anything else is not a request from a Keystone-compatible wallet.
+        require(requestId == null || requestId.size == 16) { "请求 ID 长度无效" }
         val signData = (map.get(uint(2)) as? ByteString)?.bytes ?: throw IllegalArgumentException("缺少待签数据")
         val dataType = (map.get(uint(3)) as? UnsignedInteger)?.value?.let(::smallInt) ?: throw IllegalArgumentException("缺少数据类型")
         val chainId = map.get(uint(4))?.let { item ->

@@ -5,6 +5,7 @@ import org.coldevm.signer.crypto.Keccak
 import org.coldevm.signer.crypto.Secp256k1
 import org.coldevm.signer.crypto.toHex
 import org.coldevm.signer.evm.Address
+import org.coldevm.signer.evm.RecipientHistory
 import org.coldevm.signer.evm.Describer
 import org.coldevm.signer.evm.EvmTx
 import org.coldevm.signer.evm.TxSummary
@@ -20,14 +21,14 @@ class RejectedException(message: String) : Exception(message)
 object SignLogic {
     /**
      * @param own labels for every address this device controls (all wallets).
-     * @param history how many transfers were signed to each address before.
+     * @param history transfers signed to each address before, per chain.
      */
     fun review(
         req: KeystoneUr.SignRequest,
         masterFingerprint: ByteArray,
         keys: EthKeys,
         own: Map<Address, String> = keys.all.associate { it.address to it.label },
-        history: Map<Address, Int> = emptyMap(),
+        history: RecipientHistory = RecipientHistory.EMPTY,
     ): Review {
         val fp = req.sourceFingerprint ?: throw RejectedException("请求中缺少主指纹，拒绝签名")
         if (!fp.contentEquals(masterFingerprint)) {
@@ -51,7 +52,7 @@ object SignLogic {
         if (req.chainId != null && req.chainId != 0L && req.chainId != tx.chainId) {
             throw RejectedException("请求声明的链 ID ${req.chainId} 与交易内的链 ID ${tx.chainId} 不一致，拒绝签名")
         }
-        return Review(account, req.origin, tx, Describer(own, history).describe(tx))
+        return Review(account, req.origin, tx, Describer(own, history.onChain(tx.chainId), history.everywhere, account.address).describe(tx))
     }
 
     /** A 20-byte address, or the same as ASCII hex with or without 0x; null when absent or not an address. */

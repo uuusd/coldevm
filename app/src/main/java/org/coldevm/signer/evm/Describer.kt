@@ -28,6 +28,11 @@ class Headline(
     val timesBefore: Int = 0,
     /** A red, unmissable reason the recipient looks wrong (look-alike address, token contract itself, …). */
     val alert: String? = null,
+    /**
+     * Set when amount and recipient are only arguments of a call to this contract, which is not known offline:
+     * what really happens depends on its code, so the recipient must not be shown as verified.
+     */
+    val via: String? = null,
 )
 
 class TxSummary(
@@ -56,9 +61,16 @@ class TxSummary(
  * Turns a decoded transaction into what the user must see before signing.
  *
  * @param own labels for every address this device controls (all wallets).
- * @param history how many transfers were signed to each address before.
+ * @param history how many transfers were signed to each address before, on this transaction's chain.
+ * @param seen every address paid before on any chain (look-alike check only).
  */
-class Describer(private val own: Map<Address, String>, private val history: Map<Address, Int>) {
+class Describer(
+    private val own: Map<Address, String>,
+    private val history: Map<Address, Int>,
+    private val seen: Set<Address> = history.keys,
+    /** The account signing this transaction; funds credited to another own account are pointed out. */
+    private val signer: Address? = null,
+) {
 
     fun describe(tx: EvmTx): TxSummary {
         val chain = Chains.find(tx.chainId)
@@ -90,13 +102,20 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
             feeRisk = Risk.WARN
             warnings += Risk.WARN to "gas 单价异常高（${gwei(unitPrice)} gwei），请核对手续费"
         }
+        if (chain?.l1DataFee == true) {
+            warnings += Risk.INFO to "${chain.name} 另收 L1 数据费，不包含在下面的手续费上限中（金额由链上决定，通常很小）"
+        }
+        if (chain == null && tx.gasLimit > BigInteger.valueOf(UNKNOWN_CHAIN_GAS_WARN)) {
+            if (feeRisk == Risk.INFO) feeRisk = Risk.WARN
+            warnings += Risk.WARN to "未知链上的 Gas 上限很高（${tx.gasLimit}），手续费上限约 $feeText，请核对"
+        }
         if (tx.data.isEmpty() && tx.value.signum() > 0 && tx.maxFeeWei > tx.value && (chain == null || fee > chain.feeWarn.divide(BigDecimal.TEN))) {
             if (feeRisk == Risk.INFO) feeRisk = Risk.WARN
             warnings += Risk.WARN to "手续费上限（$feeText）高于转账金额"
         }
 
-        fun pay(amount: String, to: Address) {
-            headlines += headline(amount, to, tx.chainId)
+        fun pay(amount: String, to: Address, via: Address? = null) {
+            headlines += headline(amount, to, tx.chainId, via)
             if (to !in own) recipients += to
         }
 
@@ -117,10 +136,15 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
             }
             data.isEmpty() -> {
                 action = "转账 $symbol"
+                // A plain transfer needs exactly 21000 gas. More means the recipient may run code: a contract's
+                // receive/fallback or an account with EIP-7702 delegated code, which this device cannot see.
+                val extraGas = tx.gasLimit > BigInteger.valueOf(PLAIN_TRANSFER_GAS)
                 if (tx.value.signum() == 0 && to in own) {
                     effect = "0 金额发给自己"
-                    warnings += Risk.INFO to "发给自己的 0 金额交易，通常用于取消或加速一笔未确认的交易（nonce ${tx.nonce}）"
+                    warnings += if (extraGas) Risk.WARN to "发给自己的 0 金额交易，但 Gas 上限（${tx.gasLimit}）高于取消交易所需的 21000：如果本账户被设置了 EIP-7702 委托代码，这笔交易会执行那段代码"
+                    else Risk.INFO to "发给自己的 0 金额交易，通常用于取消或加速一笔未确认的交易（nonce ${tx.nonce}）"
                 } else {
+                    if (extraGas) warnings += Risk.INFO to "Gas 上限 ${tx.gasLimit} 高于普通转账的 21000：收款地址可能是合约或带 EIP-7702 委托代码的账户，转账时会执行它的代码，离线无法确认"
                     pay("${amount(tx.value, 18)} $symbol", to)
                     if (tx.value.signum() == 0) warnings += Risk.WARN to "转账金额为 0"
                 }
@@ -129,7 +153,7 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
                 val (h0, r0, w0) = Triple(headlines.size, recipients.size, warnings.size)
                 val call = runCatching {
                     Protocols.find(tx.chainId, to)?.let { decodeProtocol(tx, it, symbol, warnings, fields, ::deposit) }
-                        ?: decodeCall(tx, to, symbol, warnings, fields, ::pay)
+                        ?: decodeCall(tx, to, symbol, warnings, fields) { a, r, v -> pay(a, r, v) }
                 }.getOrElse { e ->
                     // Nothing a half-finished decode produced may stay on screen: no "deposit into …" line with a
                     // green tick next to a call whose arguments turned out to be malformed.
@@ -191,7 +215,7 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
     private fun decodeCall(
         tx: EvmTx, contract: Address, symbol: String,
         warnings: MutableList<Pair<Risk, String>>, fields: MutableList<Field>,
-        pay: (String, Address) -> Unit,
+        pay: (String, Address, Address?) -> Unit,
     ): Triple<String, String?, Boolean> {
         val data = tx.data
         require(data.size >= 4) { "调用数据不足 4 字节" }
@@ -211,7 +235,7 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
                 args.expect(2)
                 val to = args.address(0); val v = args.uint(1)
                 tokenFields()
-                pay(tokenAmount(v), to)
+                pay(tokenAmount(v), to, if (token == null) contract else null)
                 // A listed token contract as recipient is already flagged by the headline alert.
                 if (to == contract && token == null) warnings += Risk.DANGER to "收款地址就是代币合约本身，转过去的代币通常无法取回"
                 Triple("转账 $tokenName", null, false)
@@ -227,9 +251,19 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
                 val huge = !unlimited && v > (token?.let { BigInteger.TEN.pow(it.decimals + 12) } ?: HUGE_RAW)
                 val amountText = if (unlimited) "无限额度" else tokenAmount(v)
                 fields += Field(if (sel == SEL_APPROVE) "授权额度" else "增加额度", amountText, highlight = true)
-                if (sel == SEL_APPROVE && v.signum() == 0) {
+                // ERC-721 shares approve(address,uint256): there the second word is a token ID and revoking means
+                // approving the zero address. Only a contract known offline to be ERC-20 gets the ERC-20 reading.
+                if (sel == SEL_APPROVE && token == null && spender == Address.ZERO) {
+                    warnings += Risk.WARN to "被授权方是零地址：在 NFT（ERC-721）合约上这是撤销 NFT #$v 的单项授权；在 ERC-20 合约上等于把额度授权给零地址。合约类型无法离线确认。"
+                    Triple("撤销授权 (approve 零地址)", "撤销 NFT #$v 的授权（如果是 NFT 合约）", false)
+                } else if (sel == SEL_APPROVE && token == null && v.signum() == 0) {
+                    warnings += Risk.DANGER to "未知合约上的 approve(${spender.checksummed}, 0)：在 ERC-20 合约上是撤销授权，但在 NFT（ERC-721）合约上是授权对方转走编号 #0 的 NFT！合约类型无法离线确认，不要当作撤销来签。"
+                    Triple("授权或撤销 (approve)", "ERC-20：撤销授权 / NFT：授权对方转走 NFT #0", false)
+                } else if (sel == SEL_APPROVE && v.signum() == 0) {
                     Triple("撤销授权", "撤销 ${spender.short()} 对 $tokenName 的授权", false)
                 } else {
+                    if (sel == SEL_APPROVE && token == null)
+                        warnings += Risk.DANGER to "合约类型无法离线确认：如果这是 NFT（ERC-721）合约，这是授权对方转走编号 #$v 的 NFT。"
                     if (protocol != null && !unlimited && !huge) {
                         // Approving exactly the amount about to be deposited into a recognised protocol is routine.
                         warnings += Risk.WARN to "授权 ${Protocols.label(protocol)} 动用你的 $tokenName（$amountText），通常是存入前的一步。合约地址已离线核对。"
@@ -240,6 +274,7 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
                         (protocol?.let { "。即使是 ${it.name}，也建议只授权本次存入的数量" } ?: "")
                     else if (huge) warnings += Risk.DANGER to "授权额度极大（$amountText），实际上等于无限授权" +
                         (protocol?.let { "。即使是 ${it.name}，也建议只授权本次存入的数量" } ?: "")
+                    if (sel == SEL_INCREASE_ALLOWANCE) warnings += Risk.WARN to "increaseAllowance 是在链上现有额度上再增加：最终额度 = 现有额度 + $amountText，现有额度离线无法确认"
                     val target = protocol?.name ?: tokenName
                     Triple(if (sel == SEL_APPROVE) "授权 (approve)" else "增加授权 (increaseAllowance)", if (protocol != null) "授权 ${protocol.name} 使用 $tokenName：$amountText" else "授权 $target：$amountText", false)
                 }
@@ -257,13 +292,13 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
                 }
             }
             SEL_TRANSFER_FROM, SEL_SAFE_TRANSFER_FROM, SEL_SAFE_TRANSFER_FROM_DATA -> {
-                if (sel == SEL_SAFE_TRANSFER_FROM_DATA) args.atLeast(4) else args.expect(3)
+                if (sel == SEL_SAFE_TRANSFER_FROM_DATA) args.dynamicBytes(3) else args.expect(3)
                 val from = args.address(0); val to = args.address(1); val v = args.uint(2)
                 fields += Field("合约", contract.checksummed + (token?.let { " (${it.symbol})" } ?: ""), highlight = true)
                 fields += Field("从", from.checksummed + (own[from]?.let { " ($it)" } ?: ""))
                 val isToken = token != null && sel == SEL_TRANSFER_FROM
                 val what = if (isToken) tokenAmount(v) else "NFT #$v（或数量 $v）"
-                if (from in own) pay(what, to) else {
+                if (from in own) pay(what, to, if (isToken) null else contract) else {
                     fields += Field("到", to.checksummed, highlight = true)
                     fields += Field("数量 / 编号", what)
                     warnings += Risk.WARN to "转出方不是本钱包的账户（使用别人给你的授权转账）"
@@ -279,7 +314,7 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
         }
         if (nativeWithCall && !result.third) {
             warnings += Risk.DANGER to "这笔调用同时向合约转入 ${amount(tx.value, 18)} $symbol，普通代币操作不需要"
-            pay("${amount(tx.value, 18)} $symbol", contract)
+            pay("${amount(tx.value, 18)} $symbol", contract, null)
         }
         return result
     }
@@ -304,6 +339,7 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
             val mine = own[a]
             fields += Field(role, a.checksummed + (mine?.let { " ($it)" } ?: ""), highlight = mine == null)
             if (mine == null) warnings += Risk.DANGER to "$role 不是本机的账户：${a.checksummed}。资金或份额会记到别人名下！"
+            else if (signer != null && a != signer) warnings += Risk.WARN to "$role 是本机的另一个账户（$mine），不是这次签名的账户"
         }
         fun assetAmount(asset: Address, v: BigInteger): String {
             if (v == MAX_UINT) return "全部"
@@ -316,10 +352,12 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
             return "${amount(v, t.decimals)} ${t.symbol}"
         }
         fun units(v: BigInteger, decimals: Int, sym: String?) = if (v == MAX_UINT) "全部" else "${amount(v, decimals)} ${sym ?: ""}".trim()
+        // Aave V3's WrappedTokenGatewayV3 ignores this argument and always uses the pool fixed when it was deployed;
+        // it is shown as what it is, an argument, and an unrecognised value is still treated as suspicious.
         fun poolMatches(pool: Address) {
             val target = Protocols.find(tx.chainId, pool)
-            fields += Field("借贷池", pool.checksummed + (target?.let { " (${it.name})" } ?: ""), highlight = target == null)
-            if (target?.kind != ProtocolKind.AAVE_POOL) warnings += Risk.DANGER to "原生币存取入口指向了未识别的借贷池 ${pool.checksummed}"
+            fields += Field("调用参数中的借贷池（Gateway 实际使用部署时固定的池）", pool.checksummed + (target?.let { " (${it.name})" } ?: ""), highlight = target == null)
+            if (target?.kind != ProtocolKind.AAVE_POOL) warnings += Risk.DANGER to "原生币存取入口的借贷池参数是未识别的地址 ${pool.checksummed}，正常的 DApp 不会这样填"
         }
         fields += Field("协议合约", "${p.address.checksummed} ($label)")
 
@@ -364,6 +402,7 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
                     deposit(units(args.uint(0), p.assetDecimals, p.assetSymbol), p)
                     mustBeOwn(args.address(1), "份额接收账户 (receiver)")
                     if (sel == Protocols.VAULT_DEPOSIT_MIN_REF) fields += Field("最少获得份额", units(args.uint(2), p.shareDecimals, p.shareSymbol))
+                    else warnings += Risk.INFO to "这次存入没有设置最少获得份额，实际份额取决于签名后链上的兑换率"
                     Triple("存入 ${p.name}", null, false)
                 }
                 Protocols.VAULT_MINT, Protocols.VAULT_MINT_REF, Protocols.VAULT_MINT_MAX_REF -> {
@@ -371,12 +410,14 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
                     val shares = units(args.uint(0), p.shareDecimals, p.shareSymbol)
                     val max = if (sel == Protocols.VAULT_MINT_MAX_REF) "（最多 ${units(args.uint(2), p.assetDecimals, p.assetSymbol)}）" else ""
                     deposit("换取 $shares 所需的 ${p.assetSymbol}$max", p)
+                    if (sel != Protocols.VAULT_MINT_MAX_REF) warnings += Risk.WARN to "mint 没有设置最多支付的资产数量：实际扣除的 ${p.assetSymbol} 取决于链上兑换率，上限只有你给这个合约的授权额度"
                     mustBeOwn(args.address(1), "份额接收账户 (receiver)")
                     Triple("存入 ${p.name}", null, false)
                 }
                 Protocols.VAULT_WITHDRAW, Protocols.VAULT_WITHDRAW_MAX -> {
                     args.expect(if (sel == Protocols.VAULT_WITHDRAW) 3 else 4)
                     val amt = units(args.uint(0), p.assetDecimals, p.assetSymbol)
+                    if (sel == Protocols.VAULT_WITHDRAW_MAX) fields += Field("最多消耗份额 (maxShares)", units(args.uint(3), p.shareDecimals, p.shareSymbol), highlight = true)
                     mustBeOwn(args.address(1), "取款收款地址 (receiver)")
                     mustBeOwn(args.address(2), "份额所有者 (owner)")
                     Triple("从 ${p.name} 取出", "从 $label 取出 $amt", false)
@@ -423,23 +464,27 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
         return result
     }
 
-    private fun headline(amount: String, to: Address, chainId: Long): Headline {
-        own[to]?.let { return Headline(amount, to.checksummed, RecipientStatus.SELF, ownLabel = it) }
+    private fun headline(amount: String, to: Address, chainId: Long, via: Address?): Headline {
+        val viaText = via?.checksummed
+        own[to]?.let { return Headline(amount, to.checksummed, RecipientStatus.SELF, ownLabel = it, via = viaText) }
         val count = history[to] ?: 0
         val alert = when {
+            to == Address.ZERO -> "收款地址是零地址：转过去的资产会被销毁，无法取回"
             Tokens.find(chainId, to) != null -> "收款地址是代币合约本身，转过去的资产通常无法取回"
-            count == 0 -> lookAlike(to)?.let { "疑似地址投毒：与${it.second} ${it.first.checksummed} 首尾相同，但不是同一个地址！" }
-            else -> null
+            // Look-alikes of own accounts are checked even for a known recipient: an address poisoned and paid
+            // once must not turn green.
+            else -> lookAlike(to, ownOnly = count > 0)?.let { "疑似地址投毒：与${it.second} ${it.first.checksummed} 首尾相同，但不是同一个地址！" }
         }
-        return Headline(amount, to.checksummed, if (count > 0) RecipientStatus.KNOWN else RecipientStatus.NEW, timesBefore = count, alert = alert)
+        return Headline(amount, to.checksummed, if (count > 0) RecipientStatus.KNOWN else RecipientStatus.NEW, timesBefore = count, alert = alert, via = viaText)
     }
 
     /** An own or previously paid address with the same first and last hex digits as [a], but different. */
-    private fun lookAlike(a: Address): Pair<Address, String>? {
+    private fun lookAlike(a: Address, ownOnly: Boolean): Pair<Address, String>? {
         val hex = a.checksummed.lowercase()
         fun similar(b: Address) = b != a && b.checksummed.lowercase().let { it.substring(2, 2 + EDGE) == hex.substring(2, 2 + EDGE) && it.takeLast(EDGE) == hex.takeLast(EDGE) }
         own.keys.firstOrNull(::similar)?.let { return it to "本机账户（${own[it]}）" }
-        history.keys.firstOrNull(::similar)?.let { return it to "你以前转过账的地址" }
+        if (ownOnly) return null
+        seen.firstOrNull(::similar)?.let { return it to "你以前转过账的地址" }
         return null
     }
 
@@ -449,6 +494,22 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
 
         fun expect(n: Int) = require(data.size == 4 + 32 * n) { "参数长度应为 ${32 * n} 字节，实际 ${data.size - 4}" }
         fun atLeast(n: Int) = require((data.size - 4) % 32 == 0 && words >= n) { "参数长度不符" }
+
+        /**
+         * Strict ABI layout of a call whose last argument (index [i]) is `bytes`: the offset points right after the
+         * static head, the length fits, padding is zero and nothing follows.
+         */
+        fun dynamicBytes(i: Int) {
+            atLeast(i + 2)
+            val offset = uint(i)
+            require(offset == BigInteger.valueOf(32L * (i + 1))) { "动态参数偏移量异常" }
+            val len = uint(i + 1)
+            require(len <= BigInteger.valueOf((data.size - 4 - 32L * (i + 2)))) { "动态参数长度超出数据" }
+            val padded = (len.toInt() + 31) / 32 * 32
+            require(data.size == 4 + 32 * (i + 2) + padded) { "动态参数后有多余数据" }
+            val end = 4 + 32 * (i + 2) + len.toInt()
+            require((end until data.size).all { data[it] == 0.toByte() }) { "动态参数填充不为 0" }
+        }
 
         private fun word(i: Int) = data.copyOfRange(4 + 32 * i, 4 + 32 * i + 32)
 
@@ -475,6 +536,12 @@ class Describer(private val own: Map<Address, String>, private val history: Map<
         const val SEL_TRANSFER_FROM = "23b872dd"
         const val SEL_SAFE_TRANSFER_FROM = "42842e0e"
         const val SEL_SAFE_TRANSFER_FROM_DATA = "b88d4fde"
+
+        /** Gas used by a plain native transfer to an account without code. */
+        private const val PLAIN_TRANSFER_GAS = 21_000L
+
+        /** On an unknown chain a gas limit above this is pointed out (the fee check there only sees the price). */
+        private const val UNKNOWN_CHAIN_GAS_WARN = 3_000_000L
 
         /** Number of leading and trailing hex digits compared for look-alike addresses. */
         private const val EDGE = 3

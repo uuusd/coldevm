@@ -28,8 +28,8 @@ class SignFlowTest {
     private val bob = Address.parse("0x3535353535353535353535353535353535353535")!!
     private val usdtPolygon = Address.parse("0xc2132d05d31c914a87c6611c10748aeb04b58e8f")!!
 
-    private fun review(cbor: ByteArray, history: Map<Address, Int> = emptyMap()) =
-        SignLogic.review(KeystoneUr.decodeSignRequest(cbor), MFP, KEYS, history = history)
+    private fun review(cbor: ByteArray, history: Map<Address, Int> = emptyMap(), chain: Long = 1) =
+        SignLogic.review(KeystoneUr.decodeSignRequest(cbor), MFP, KEYS, history = org.coldevm.signer.evm.RecipientHistory.of(chain, history))
 
     private fun rejected(cbor: ByteArray, contains: String) {
         try { review(cbor); fail("expected rejection") } catch (e: RejectedException) {

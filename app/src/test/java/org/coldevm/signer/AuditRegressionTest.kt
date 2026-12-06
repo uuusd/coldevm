@@ -21,8 +21,8 @@ import java.util.Random
 /** Regression tests for the 2026-11-16 audit findings. */
 class AuditRegressionTest {
     private val bob = Address.parse("0x3535353535353535353535353535353535353535")!!
-    private fun review(signData: ByteArray, dataType: Int = 4, path: String = "m/44'/60'/0'/0/0", history: Map<Address, Int> = emptyMap()) =
-        SignLogic.review(KeystoneUr.decodeSignRequest(signRequest(signData, dataType, path = path)), MFP, KEYS, history = history)
+    private fun review(signData: ByteArray, dataType: Int = 4, path: String = "m/44'/60'/0'/0/0", history: Map<Address, Int> = emptyMap(), chain: Long = 1) =
+        SignLogic.review(KeystoneUr.decodeSignRequest(signRequest(signData, dataType, path = path)), MFP, KEYS, history = org.coldevm.signer.evm.RecipientHistory.of(chain, history))
 
     private fun reencode(r: Rlp): ByteArray = when (r) {
         is Rlp.Bytes -> RlpEnc.bytes(r.value)

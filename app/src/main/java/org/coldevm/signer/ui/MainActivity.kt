@@ -17,6 +17,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -28,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import com.sparrowwallet.hummingbird.UR
-import com.sparrowwallet.hummingbird.URDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -36,6 +39,7 @@ import org.coldevm.signer.BuildConfig
 import org.coldevm.signer.crypto.Bip39
 import org.coldevm.signer.crypto.toHex
 import org.coldevm.signer.ur.KeystoneUr
+import org.coldevm.signer.ur.UrSession
 import org.coldevm.signer.vault.AddressBook
 import org.coldevm.signer.vault.RejectedException
 import org.coldevm.signer.vault.Review
@@ -71,6 +75,8 @@ class MainActivity : FragmentActivity() {
         if (!BuildConfig.DEBUG) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         // Other apps cannot draw over the review screen to trick a tap on "sign" (tapjacking).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(true)
+        // Android 11 has no setHideOverlayWindows: drop any touch that arrives while another window covers ours.
+        window.decorView.filterTouchesWhenObscured = true
         injected = debugInjectedParts(intent)
         val store = WalletStore(applicationContext)
         val addressBook = AddressBook(applicationContext)
@@ -98,6 +104,16 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
     var revision by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
+    // Bumped whenever the app leaves the foreground. A signature that started before and finishes after is
+    // discarded: the user is no longer looking at what it was for.
+    var stops by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) stops++ }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     fun run(block: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -124,7 +140,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
             val wallet = store.byFingerprint(fp)
                 ?: throw RejectedException("本机没有主指纹为 ${fp.toHex()} 的钱包。这个请求来自 OKX 中连接的另一台设备，或对应的钱包已被删除。")
             val own: Map<Address, String> = store.wallets.flatMap { w -> w.keys.all.map { it.address to "${w.name} ${it.label}" } }.toMap()
-            val review = SignLogic.review(req, wallet.fingerprint, wallet.keys, own, addressBook.all())
+            val review = SignLogic.review(req, wallet.fingerprint, wallet.keys, own, addressBook.history())
             screen = Screen.ReviewRequest(wallet.id, req, review)
         } catch (e: RejectedException) {
             error = e.message; home()
@@ -138,9 +154,9 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
 
     LaunchedEffect(injectedParts) {
         if (injectedParts == null || store.isEmpty) return@LaunchedEffect
-        val decoder = URDecoder()
-        injectedParts.forEach { if (decoder.result == null) decoder.receivePart(it.lowercase()) }
-        decoder.result?.ur?.let(::onScanned)
+        val session = UrSession(SCAN_TYPES, MAX_REQUEST_BYTES)
+        val done = injectedParts.asSequence().map { session.receive(it) }.firstOrNull { it is UrSession.Step.Done } as UrSession.Step.Done?
+        done?.ur?.let(::onScanned)
     }
 
     BackHandler(enabled = screen != Screen.Tabs(Tab.WALLETS) && screen != Screen.Welcome) {
@@ -242,6 +258,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                 // Keyed by request so a risk acknowledgement never carries over to another request.
                 if (w == null) home() else key(s.request) { ReviewScreen(s.review, w.name, onReject = home, onSign = {
                     run {
+                        val started = stops
                         val decrypt = withContext(Dispatchers.IO) { w.seedStore.decryptCipher() }
                         val cipher = activity.authenticate(decrypt, "签名 · ${w.name}", s.review.account.address.checksummed, w.pinOnly)
                         val sig = withContext(Dispatchers.Default) {
@@ -252,7 +269,9 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                                 SignLogic.sign(seed, s.review.account, s.review.tx, s.request.signData)
                             }
                         }
-                        addressBook.remember(s.review.summary.recipients)
+                        // Rejected, left or backgrounded meanwhile: the signature is discarded, never shown.
+                        if (stops != started || screen !== s) throw RejectedException("应用在签名过程中切到了后台或离开了审阅页面，本次签名已作废。请重新扫描。")
+                        if (!addressBook.remember(s.review.tx.chainId, s.review.summary.recipients)) error = "收款地址记录未能写入存储（不影响本次签名）"
                         screen = Screen.Signed(UR(KeystoneUr.TYPE_ETH_SIGNATURE, KeystoneUr.encodeSignature(s.request.requestId, sig)))
                     }
                 }) }

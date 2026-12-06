@@ -62,8 +62,12 @@ class ProtocolTest {
         assertEquals(Risk.DANGER, review(43114, aavePoolAvax, call(Protocols.AAVE_WITHDRAW, word(usdcAvax), word(n(1)), word(bob))).worstRisk)
         assertEquals(Risk.DANGER, review(43114, spUsdcAvax, call(Protocols.VAULT_REDEEM, word(n(5)), word(me), word(bob))).worstRisk)
         assertEquals(Risk.DANGER, review(43114, spUsdcAvax, call(Protocols.VAULT_DEPOSIT, word(n(5)), word(bob))).worstRisk)
-        // Another of my own accounts is fine.
-        assertEquals(Risk.INFO, review(43114, aavePoolAvax, call(Protocols.AAVE_WITHDRAW, word(usdcAvax), word(n(1)), word(KEYS.standard(3).address))).worstRisk)
+        // Another of my own accounts is not red, but it is pointed out (2026-12-06 audit EVM-M2).
+        val other = review(43114, aavePoolAvax, call(Protocols.AAVE_WITHDRAW, word(usdcAvax), word(n(1)), word(KEYS.standard(3).address)))
+        assertEquals(Risk.WARN, other.worstRisk)
+        assertTrue(other.warnings.any { it.second.contains("另一个账户") })
+        // The signing account itself is plain.
+        assertEquals(Risk.INFO, review(43114, aavePoolAvax, call(Protocols.AAVE_WITHDRAW, word(usdcAvax), word(n(1)), word(me))).worstRisk)
     }
 
     @Test fun rightAddressWrongChainIsNotRecognised() {

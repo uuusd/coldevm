@@ -114,7 +114,7 @@ private fun SummaryCard(s: TxSummary) {
         }
         HorizontalDivider()
         val feeColor = when (s.feeRisk) { Risk.DANGER -> DangerColor; Risk.WARN -> WarnColor; Risk.INFO -> MaterialTheme.colorScheme.onSurface }
-        Text("最高手续费 ${s.maxFee}", color = feeColor, fontWeight = if (s.feeRisk == Risk.INFO) FontWeight.Normal else FontWeight.Bold, fontSize = 15.sp)
+        Text("最高执行手续费 ${s.maxFee}", color = feeColor, fontWeight = if (s.feeRisk == Risk.INFO) FontWeight.Normal else FontWeight.Bold, fontSize = 15.sp)
     }
 }
 
@@ -122,12 +122,18 @@ private fun SummaryCard(s: TxSummary) {
 private fun Payment(h: Headline) {
     Text("转出 ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
     Label(if (h.status == RecipientStatus.PROTOCOL) "存入合约" else "收款地址")
-    Mono(h.to, highlight = h.alert == null, fontSize = AddressSize)
+    Mono(h.to, highlight = h.alert == null && h.via == null, fontSize = AddressSize)
+    if (h.via != null) {
+        Label("经由未知合约")
+        Mono(h.via, fontSize = SmallSize)
+    }
     when {
         h.alert != null -> Text(h.alert, color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        h.via != null -> Status("收款人和数量只是这个未知合约调用里的参数，实际效果取决于合约代码，无法离线确认" +
+            (if (h.status == RecipientStatus.SELF) "（参数里的地址是本机账户 ${h.ownLabel}）" else ""), WarnColor)
         h.status == RecipientStatus.SELF -> Status("✓ 本机自己的账户（${h.ownLabel}）", Green)
         h.status == RecipientStatus.PROTOCOL -> Status("✓ 存入已识别的协议合约：${h.ownLabel}（地址已离线核对）", Green)
-        h.status == RecipientStatus.KNOWN -> Status("✓ 本机以前签过 ${h.timesBefore} 笔给这个地址的转账。仍请核对完整地址", Green)
+        h.status == RecipientStatus.KNOWN -> Status("✓ 本机以前在这条链上签过 ${h.timesBefore} 笔给这个地址的转账（签过不代表已到账）。仍请核对完整地址", Green)
         else -> Status("本机从未签过给这个地址的转账：请逐字核对完整地址，不要只看开头和结尾", WarnColor)
     }
 }
