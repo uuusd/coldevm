@@ -66,6 +66,9 @@ class Audit3RegressionTest {
         val s = review(nft, call("a9059cbb", word(ACCOUNT0), word(BigInteger.TEN)))
         val h = s.headlines.single()
         assertEquals(nft.checksummed, h.via)
+        // EVM-R1: an argument of an unknown contract is not remembered as a recipient.
+        assertTrue(review(nft, call("a9059cbb", word(bob), word(BigInteger.TEN))).recipients.isEmpty())
+        assertEquals(listOf(bob), review(usdc, call("a9059cbb", word(bob), word(BigInteger.TEN))).recipients)
         // A listed token keeps the plain reading.
         assertNull(review(usdc, call("a9059cbb", word(ACCOUNT0), word(BigInteger.TEN))).headlines.single().via)
     }
@@ -148,5 +151,37 @@ class Audit3RegressionTest {
         val tx = eip1559Tx(1, 0, bob, ETHER)
         KeystoneUr.decodeSignRequest(signRequest(tx, 4))
         try { KeystoneUr.decodeSignRequest(signRequest(tx, 4, requestId = ByteArray(40))); org.junit.Assert.fail() } catch (_: IllegalArgumentException) {}
+    }
+
+    /** EVM-R2: an approval is acknowledged before signing and shows spender + final allowance up front; a revoke is not. */
+    @Test fun approvalKeyFieldsAndAck() {
+        val s = approve(usdc, bob, BigInteger.TEN)
+        assertTrue(s.needsAcknowledgement)
+        assertTrue(s.keyFields.any { it.label == "被授权方" && it.value.contains(bob.checksummed) })
+        assertTrue(s.keyFields.any { it.label == "授权后的额度" })
+        val revoke = approve(usdc, bob, BigInteger.ZERO)
+        assertTrue(!revoke.needsAcknowledgement)
+        val inc = reviewGas(usdc, BigInteger.ZERO, 60000, data = call("39509351", word(bob), word(BigInteger.TEN)))
+        assertTrue(inc.needsAcknowledgement)
+        assertTrue(inc.keyFields.any { it.value.contains("现有额度") })
+    }
+
+    private val spEth = Address.parse("0xfE6eb3b609a7C8352A241f7F3A21CEA4e9209B8f")!!
+
+    /** EVM-R2: four-argument withdraw shows maxShares and the receiver on the first screen; a foreign receiver is red. */
+    @Test fun vaultWithdrawKeyFields() {
+        val sel = org.coldevm.signer.evm.Protocols.VAULT_WITHDRAW_MAX
+        val s = reviewGas(spEth, BigInteger.ZERO, 200000, data = call(sel, word(ETHER), word(ACCOUNT0), word(ACCOUNT0), word(ETHER)))
+        assertTrue(s.keyFields.any { it.label.contains("maxShares") })
+        assertTrue(s.keyFields.any { it.value.contains(ACCOUNT0.checksummed) })
+        val foreign = reviewGas(spEth, BigInteger.ZERO, 200000, data = call(sel, word(ETHER), word(bob), word(ACCOUNT0), word(ETHER)))
+        assertEquals(Risk.DANGER, foreign.worstRisk)
+    }
+
+    /** EVM-R2: a vault mint without a spending cap needs an explicit acknowledgement. */
+    @Test fun uncappedMintNeedsAck() {
+        val sel = org.coldevm.signer.evm.Protocols.VAULT_MINT
+        val s = reviewGas(spEth, BigInteger.ZERO, 200000, data = call(sel, word(ETHER), word(ACCOUNT0)))
+        assertTrue(s.needsAcknowledgement)
     }
 }

@@ -112,6 +112,11 @@ private fun SummaryCard(s: TxSummary) {
             s.effect?.let { Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             s.headlines.forEachIndexed { i, h -> if (i > 0) HorizontalDivider(); Payment(h) }
         }
+        // Spender, allowance, beneficiaries and limits decide the effect: on the first screen, never only in details.
+        s.keyFields.forEach { f ->
+            Label(f.label)
+            Mono(f.value, f.highlight, fontSize = SmallSize)
+        }
         HorizontalDivider()
         val feeColor = when (s.feeRisk) { Risk.DANGER -> DangerColor; Risk.WARN -> WarnColor; Risk.INFO -> MaterialTheme.colorScheme.onSurface }
         Text("最高执行手续费 ${s.maxFee}", color = feeColor, fontWeight = if (s.feeRisk == Risk.INFO) FontWeight.Normal else FontWeight.Bold, fontSize = 15.sp)
@@ -120,8 +125,11 @@ private fun SummaryCard(s: TxSummary) {
 
 @Composable
 private fun Payment(h: Headline) {
-    Text("转出 ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-    Label(if (h.status == RecipientStatus.PROTOCOL) "存入合约" else "收款地址")
+    if (h.via != null) {
+        Text("调用参数中的数量 ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Small("资产效果未知：取决于未知合约的代码")
+    } else Text("转出 ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    Label(when { h.via != null -> "调用参数中的收款地址"; h.status == RecipientStatus.PROTOCOL -> "存入合约"; else -> "收款地址" })
     Mono(h.to, highlight = h.alert == null && h.via == null, fontSize = AddressSize)
     if (h.via != null) {
         Label("经由未知合约")

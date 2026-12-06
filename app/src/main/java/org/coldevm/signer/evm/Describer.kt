@@ -6,7 +6,8 @@ import java.math.BigInteger
 
 enum class Risk { INFO, WARN, DANGER }
 
-class Field(val label: String, val value: String, val highlight: Boolean = false)
+/** [key] fields decide what the transaction does and are shown on the first screen, not only in the details. */
+class Field(val label: String, val value: String, val highlight: Boolean = false, val key: Boolean = false)
 
 enum class RecipientStatus {
     /** One of this device's own accounts. */
@@ -50,11 +51,15 @@ class TxSummary(
     val nonce: BigInteger,
     /** Recipients of transfers, remembered after signing to flag look-alike addresses later. */
     val recipients: List<Address>,
+    /** Not red, but too consequential to sign on a glance (approvals, uncapped vault mints). */
+    val extraAck: Boolean = false,
 ) {
+    val keyFields: List<Field> get() = fields.filter { it.key }
+
     val worstRisk: Risk get() = warnings.maxOfOrNull { it.first } ?: Risk.INFO
 
     /** A red item needs an explicit "I understand" tick before the sign button works. */
-    val needsAcknowledgement: Boolean get() = worstRisk == Risk.DANGER
+    val needsAcknowledgement: Boolean get() = worstRisk == Risk.DANGER || extraAck
 }
 
 /**
@@ -72,7 +77,10 @@ class Describer(
     private val signer: Address? = null,
 ) {
 
+    private var extraAck = false
+
     fun describe(tx: EvmTx): TxSummary {
+        extraAck = false
         val chain = Chains.find(tx.chainId)
         val symbol = chain?.symbol ?: "原生币"
         val warnings = mutableListOf<Pair<Risk, String>>()
@@ -116,7 +124,8 @@ class Describer(
 
         fun pay(amount: String, to: Address, via: Address? = null) {
             headlines += headline(amount, to, tx.chainId, via)
-            if (to !in own) recipients += to
+            // An argument of an unknown contract is not a payment this device made: it never enters the history.
+            if (to !in own && via == null) recipients += to
         }
 
         /** Funds going into a recognised protocol contract: shown with its name, not added to the recipient history. */
@@ -205,6 +214,7 @@ class Describer(
             feeRisk = feeRisk,
             nonce = tx.nonce,
             recipients = recipients,
+            extraAck = extraAck,
         )
     }
 
@@ -225,7 +235,7 @@ class Describer(
         val tokenName = token?.symbol ?: "未知代币"
         fun tokenAmount(v: BigInteger) = if (token != null) "${amount(v, token.decimals)} ${token.symbol}" else "$v（原始数量，小数位未知）"
         fun tokenFields() {
-            fields += Field("代币合约", contract.checksummed + (token?.let { " (${it.symbol})" } ?: ""), highlight = token == null)
+            fields += Field("代币合约", contract.checksummed + (token?.let { " (${it.symbol})" } ?: ""), highlight = token == null, key = true)
             if (token == null) warnings += Risk.WARN to "未知代币合约：名称和小数位无法离线确认，数量按原始整数显示。假冒代币可以使用任何名称。"
         }
         val nativeWithCall = tx.value.signum() > 0
@@ -245,12 +255,13 @@ class Describer(
                 val spender = args.address(0); val v = args.uint(1)
                 tokenFields()
                 val protocol = Protocols.find(tx.chainId, spender)
-                fields += Field("被授权方", spender.checksummed + (own[spender]?.let { " ($it)" } ?: protocol?.let { " (${Protocols.label(it)})" } ?: ""), highlight = true)
+                fields += Field("被授权方", spender.checksummed + (own[spender]?.let { " ($it)" } ?: protocol?.let { " (${Protocols.label(it)})" } ?: ""), highlight = true, key = true)
                 val unlimited = v >= UNLIMITED
                 // Finite but absurd: more than 10^12 whole tokens (or ≥ 2^96 raw units of an unknown token).
                 val huge = !unlimited && v > (token?.let { BigInteger.TEN.pow(it.decimals + 12) } ?: HUGE_RAW)
                 val amountText = if (unlimited) "无限额度" else tokenAmount(v)
-                fields += Field(if (sel == SEL_APPROVE) "授权额度" else "增加额度", amountText, highlight = true)
+                fields += Field(if (sel == SEL_APPROVE) "授权额度" else "增加额度", amountText, highlight = true, key = true)
+                fields += Field("授权后的额度", if (sel == SEL_APPROVE) "$amountText（直接设定，与现有额度无关）" else "现有额度 + $amountText（现有额度离线无法确认）", key = true)
                 // ERC-721 shares approve(address,uint256): there the second word is a token ID and revoking means
                 // approving the zero address. Only a contract known offline to be ERC-20 gets the ERC-20 reading.
                 if (sel == SEL_APPROVE && token == null && spender == Address.ZERO) {
@@ -262,6 +273,8 @@ class Describer(
                 } else if (sel == SEL_APPROVE && v.signum() == 0) {
                     Triple("撤销授权", "撤销 ${spender.short()} 对 $tokenName 的授权", false)
                 } else {
+                    // An approval lets the spender move funds later without another signature: never signed on a glance.
+                    extraAck = true
                     if (sel == SEL_APPROVE && token == null)
                         warnings += Risk.DANGER to "合约类型无法离线确认：如果这是 NFT（ERC-721）合约，这是授权对方转走编号 #$v 的 NFT。"
                     if (protocol != null && !unlimited && !huge) {
@@ -337,7 +350,7 @@ class Describer(
         var payable = false
         fun mustBeOwn(a: Address, role: String) {
             val mine = own[a]
-            fields += Field(role, a.checksummed + (mine?.let { " ($it)" } ?: ""), highlight = mine == null)
+            fields += Field(role, a.checksummed + (mine?.let { " ($it)" } ?: ""), highlight = mine == null, key = true)
             if (mine == null) warnings += Risk.DANGER to "$role 不是本机的账户：${a.checksummed}。资金或份额会记到别人名下！"
             else if (signer != null && a != signer) warnings += Risk.WARN to "$role 是本机的另一个账户（$mine），不是这次签名的账户"
         }
@@ -345,7 +358,7 @@ class Describer(
             if (v == MAX_UINT) return "全部"
             val t = Tokens.find(tx.chainId, asset)
             if (t == null) {
-                fields += Field("资产合约", asset.checksummed, highlight = true)
+                fields += Field("资产合约", asset.checksummed, highlight = true, key = true)
                 warnings += Risk.WARN to "资产 ${asset.checksummed} 不在内置代币表中，数量按原始整数显示"
                 return "$v（原始数量）"
             }
@@ -356,7 +369,7 @@ class Describer(
         // it is shown as what it is, an argument, and an unrecognised value is still treated as suspicious.
         fun poolMatches(pool: Address) {
             val target = Protocols.find(tx.chainId, pool)
-            fields += Field("调用参数中的借贷池（Gateway 实际使用部署时固定的池）", pool.checksummed + (target?.let { " (${it.name})" } ?: ""), highlight = target == null)
+            fields += Field("调用参数中的借贷池（Gateway 实际使用部署时固定的池）", pool.checksummed + (target?.let { " (${it.name})" } ?: ""), highlight = target == null, key = target == null)
             if (target?.kind != ProtocolKind.AAVE_POOL) warnings += Risk.DANGER to "原生币存取入口的借贷池参数是未识别的地址 ${pool.checksummed}，正常的 DApp 不会这样填"
         }
         fields += Field("协议合约", "${p.address.checksummed} ($label)")
@@ -401,7 +414,7 @@ class Describer(
                     args.expect(when (sel) { Protocols.VAULT_DEPOSIT -> 2; Protocols.VAULT_DEPOSIT_REF -> 3; else -> 4 })
                     deposit(units(args.uint(0), p.assetDecimals, p.assetSymbol), p)
                     mustBeOwn(args.address(1), "份额接收账户 (receiver)")
-                    if (sel == Protocols.VAULT_DEPOSIT_MIN_REF) fields += Field("最少获得份额", units(args.uint(2), p.shareDecimals, p.shareSymbol))
+                    if (sel == Protocols.VAULT_DEPOSIT_MIN_REF) fields += Field("最少获得份额", units(args.uint(2), p.shareDecimals, p.shareSymbol), key = true)
                     else warnings += Risk.INFO to "这次存入没有设置最少获得份额，实际份额取决于签名后链上的兑换率"
                     Triple("存入 ${p.name}", null, false)
                 }
@@ -410,6 +423,7 @@ class Describer(
                     val shares = units(args.uint(0), p.shareDecimals, p.shareSymbol)
                     val max = if (sel == Protocols.VAULT_MINT_MAX_REF) "（最多 ${units(args.uint(2), p.assetDecimals, p.assetSymbol)}）" else ""
                     deposit("换取 $shares 所需的 ${p.assetSymbol}$max", p)
+                    if (sel != Protocols.VAULT_MINT_MAX_REF) extraAck = true
                     if (sel != Protocols.VAULT_MINT_MAX_REF) warnings += Risk.WARN to "mint 没有设置最多支付的资产数量：实际扣除的 ${p.assetSymbol} 取决于链上兑换率，上限只有你给这个合约的授权额度"
                     mustBeOwn(args.address(1), "份额接收账户 (receiver)")
                     Triple("存入 ${p.name}", null, false)
@@ -417,7 +431,7 @@ class Describer(
                 Protocols.VAULT_WITHDRAW, Protocols.VAULT_WITHDRAW_MAX -> {
                     args.expect(if (sel == Protocols.VAULT_WITHDRAW) 3 else 4)
                     val amt = units(args.uint(0), p.assetDecimals, p.assetSymbol)
-                    if (sel == Protocols.VAULT_WITHDRAW_MAX) fields += Field("最多消耗份额 (maxShares)", units(args.uint(3), p.shareDecimals, p.shareSymbol), highlight = true)
+                    if (sel == Protocols.VAULT_WITHDRAW_MAX) fields += Field("最多消耗份额 (maxShares)", units(args.uint(3), p.shareDecimals, p.shareSymbol), highlight = true, key = true)
                     mustBeOwn(args.address(1), "取款收款地址 (receiver)")
                     mustBeOwn(args.address(2), "份额所有者 (owner)")
                     Triple("从 ${p.name} 取出", "从 $label 取出 $amt", false)
@@ -427,7 +441,7 @@ class Describer(
                     val shares = units(args.uint(0), p.shareDecimals, p.shareSymbol)
                     mustBeOwn(args.address(1), "取款收款地址 (receiver)")
                     mustBeOwn(args.address(2), "份额所有者 (owner)")
-                    if (sel == Protocols.VAULT_REDEEM_MIN) fields += Field("最少取回", units(args.uint(3), p.assetDecimals, p.assetSymbol))
+                    if (sel == Protocols.VAULT_REDEEM_MIN) fields += Field("最少取回", units(args.uint(3), p.assetDecimals, p.assetSymbol), key = true)
                     Triple("从 ${p.name} 赎回", "从 $label 赎回 $shares（换回 ${p.assetSymbol}）", false)
                 }
                 else -> return null

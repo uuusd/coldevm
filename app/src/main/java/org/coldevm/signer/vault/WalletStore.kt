@@ -11,10 +11,6 @@ import javax.crypto.Cipher
 /** A settings write did not reach the disk: whatever depended on it is reported as failed, never as done. */
 class StorageException(message: String) : IllegalStateException(message)
 
-private fun SharedPreferences.Editor.commitOrThrow() {
-    if (!commit()) throw StorageException("数据未能写入本机存储（存储空间不足或出错），操作没有完成")
-}
-
 /** One imported seed. Only public data lives here; the seed itself stays encrypted in [seedStore]. */
 class Wallet(
     val id: String,
@@ -38,7 +34,10 @@ class WalletStore(private val context: Context) {
     /** Parsed wallets, rebuilt only after a change: screens read this on every recomposition. */
     @Volatile private var cache: List<Wallet>? = null
 
-    init { reconcileAuthModes() }
+    init {
+        repair()
+        reconcileAuthModes()
+    }
 
     val wallets: List<Wallet> get() = cache ?: ids().mapNotNull(::read).also { cache = it }
 
@@ -76,14 +75,14 @@ class WalletStore(private val context: Context) {
         val keys = EthKeys.derive(seed)
         seedStore(id).save(pending, authenticatedCipher, seed)
         try {
-            prefs.edit()
-                .putString("$id.name", name)
-                .putString("$id.fp", Bip32.masterFingerprint(seed).toHex())
-                .putString("$id.keys", keys.serialize())
-                .putBoolean("$id.strongbox", pending.strongBox)
-                .putBoolean("$id.pin_only", pinOnly)
-                .putString(KEY_IDS, (ids() + id).joinToString(","))
-                .commitOrThrow()
+            prefs.commitOrRestore {
+                putString("$id.name", name)
+                putString("$id.fp", Bip32.masterFingerprint(seed).toHex())
+                putString("$id.keys", keys.serialize())
+                putBoolean("$id.strongbox", pending.strongBox)
+                putBoolean("$id.pin_only", pinOnly)
+                putString(KEY_IDS, (ids() + id).joinToString(","))
+            }
         } catch (e: StorageException) {
             // The wallet is not recorded: remove its encrypted seed and key rather than leave them orphaned.
             seedStore(id).wipe()
@@ -92,12 +91,14 @@ class WalletStore(private val context: Context) {
         cache = null
     }
 
-    fun rename(id: String, name: String) { prefs.edit().putString("$id.name", name).commitOrThrow(); cache = null }
+    fun rename(id: String, name: String) { prefs.commitOrRestore { putString("$id.name", name) }; cache = null }
 
     /** Re-encrypts an already decrypted seed under a new key with different authentication rules. */
     fun rekey(wallet: Wallet, pending: SeedStore.PendingKey, authenticatedCipher: Cipher, seed: ByteArray, pinOnly: Boolean) {
         wallet.seedStore.save(pending, authenticatedCipher, seed)
-        prefs.edit().putBoolean("${wallet.id}.strongbox", pending.strongBox).putBoolean("${wallet.id}.pin_only", pinOnly).commitOrThrow()
+        // The new key is already in use: on a failed write, correct the restored setting from the Keystore.
+        try { prefs.commitOrRestore { putBoolean("${wallet.id}.strongbox", pending.strongBox).putBoolean("${wallet.id}.pin_only", pinOnly) } }
+        catch (e: StorageException) { reconcileAuthModes(); cache = null; throw e }
         cache = null
     }
 
@@ -117,16 +118,15 @@ class WalletStore(private val context: Context) {
         val fp = Bip32.masterFingerprint(seed)
         val keys = EthKeys.derive(seed).serialize()
         if (fp.contentEquals(wallet.fingerprint) && keys == wallet.keys.serialize()) return true
-        prefs.edit().putString("${wallet.id}.fp", fp.toHex()).putString("${wallet.id}.keys", keys).commitOrThrow()
+        prefs.commitOrRestore { putString("${wallet.id}.fp", fp.toHex()).putString("${wallet.id}.keys", keys) }
         cache = null
         return false
     }
 
     fun delete(wallet: Wallet) {
         // Forget the wallet first: if that write fails nothing is lost and the wallet stays usable.
-        val edit = prefs.edit()
-        prefs.all.keys.filter { it.startsWith("${wallet.id}.") }.forEach { edit.remove(it) }
-        edit.putString(KEY_IDS, (ids() - wallet.id).joinToString(",")).commitOrThrow()
+        val gone = prefs.all.keys.filter { it.startsWith("${wallet.id}.") }
+        prefs.commitOrRestore { gone.forEach { remove(it) }; putString(KEY_IDS, (ids() - wallet.id).joinToString(",")) }
         wallet.seedStore.wipe()
         cache = null
     }
@@ -140,6 +140,26 @@ class WalletStore(private val context: Context) {
             val actual = seedStore(id).keyIsPinOnly() ?: continue
             if (prefs.getBoolean("$id.pin_only", false) != actual) prefs.edit().putBoolean("$id.pin_only", actual).commit()
         }
+    }
+
+    /** See [StoreRepair]: runs before anything reads the wallet list. */
+    private fun repair() {
+        val dir = context.noBackupFilesDir
+        val files = dir.list() ?: return  // storage not readable: change nothing
+        // A leftover .tmp is an interrupted save: the complete file (if any) is still in place.
+        files.filter { it.endsWith(".enc.tmp") && StoreRepair.SEED_FILE.matches(it) }.forEach { SeedStore.wipeFile(java.io.File(dir, it)) }
+        val indexed = ids()
+        val stored = files.mapNotNull { StoreRepair.SEED_FILE.matchEntire(it)?.groupValues?.get(1) }.toSet() +
+            SeedStore.aliases().mapNotNull { StoreRepair.KEY_ALIAS.matchEntire(it)?.groupValues?.get(1) } +
+            StoreRepair.idsInSettings(prefs.all.keys)
+        val plan = StoreRepair.plan(indexed, indexed.filter { seedStore(it).exists() }.toSet(), stored)
+        if (plan.dropRecords.isEmpty() && plan.wipeIds.isEmpty()) return
+        val clear = prefs.all.keys.filter { k -> (plan.dropRecords + plan.wipeIds).any { k.startsWith("$it.") } }
+        // Index first, as in delete(): a crash after this leaves only orphans, which the next start wipes.
+        runCatching { prefs.commitOrRestore { clear.forEach { remove(it) }; putString(KEY_IDS, (indexed - plan.dropRecords).joinToString(",")) } }
+            .onFailure { return }
+        plan.wipeIds.forEach { runCatching { SeedStore.forWallet(context, it).wipe() } }
+        cache = null
     }
 
     private fun ids(): List<String> = prefs.getString(KEY_IDS, "")!!.split(",").filter { it.isNotEmpty() }
