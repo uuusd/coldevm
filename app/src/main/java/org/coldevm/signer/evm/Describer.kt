@@ -268,7 +268,8 @@ class Describer(
                     sel == SEL_APPROVE -> "授权额度"
                     else -> "增加额度"
                 }
-                fields += Field(amountLabel, amountText, highlight = true, key = true)
+                // The ERC-20 formatting ("无限额度", decimals) applies only where the ERC-20 reading is confirmed.
+                fields += Field(amountLabel, if (sel == SEL_APPROVE && token == null) v.toString() else amountText, highlight = true, key = true)
                 // ERC-721 shares approve(address,uint256): there the second word is a token ID and revoking means
                 // approving the zero address. Only a contract known offline to be ERC-20 gets the ERC-20 reading.
                 if (sel == SEL_APPROVE && token == null && spender == Address.ZERO) {

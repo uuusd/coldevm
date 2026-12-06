@@ -219,4 +219,13 @@ class Audit3RegressionTest {
         assertTrue(approve(nft, bob, BigInteger.TEN).keyFields.none { it.label == "授权额度" })
         assertTrue(approve(usdc, bob, BigInteger.TEN).keyFields.any { it.label == "授权额度" })
     }
+
+    /** EVM-R2 (round 5): a huge second argument on an unknown contract is shown as the raw integer, not "无限额度". */
+    @Test fun unknownApproveShowsRawInteger() {
+        val huge = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
+        val f = approve(nft, bob, huge).keyFields.single { it.label == "第二参数（ERC-20 额度或 NFT 编号）" }
+        assertEquals(huge.toString(), f.value)
+        assertEquals(Risk.DANGER, approve(nft, bob, huge).worstRisk)
+        assertTrue(approve(usdc, bob, huge).keyFields.single { it.label == "授权额度" }.value.contains("无限额度"))
+    }
 }
