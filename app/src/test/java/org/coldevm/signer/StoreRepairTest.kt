@@ -147,7 +147,7 @@ class StoreRepairTest {
         try { Journal.add(j, Journal.Entry(Journal.Op.CREATE, "aaaaaaaa", "g1")); fail("no exception") } catch (_: StorageException) {}
         assertTrue(Journal.entries(j).isEmpty())
         val p = FakePrefs(1)
-        try { Journal.generation(p); fail("no exception") } catch (_: StorageException) {}
+        try { Journal.generation(p, "ids"); fail("no exception") } catch (_: StorageException) {}
         assertTrue(p.map.isEmpty())
     }
 
@@ -157,13 +157,13 @@ class StoreRepairTest {
      */
     @Test fun staleEntryAfterIndexRebuildKeepsSeed() {
         val d = FakeStorage(); d.addSeed("aaaaaaaa"); d.index("aaaaaaaa")
-        val stale = Journal.Entry(Journal.Op.CREATE, "aaaaaaaa", Journal.generation(d.prefs))
+        val stale = Journal.Entry(Journal.Op.CREATE, "aaaaaaaa", Journal.generation(d.prefs, "ids"))
         Journal.add(d.journal, stale)                       // create committed, clearing the entry failed
         d.prefs.map.clear()                                 // the index is lost
         assertTrue(!StoreRepair.run(d, "ids"))              // first start: no index, seed kept
         assertTrue("seed-aaaaaaaa.enc" in d.files)
         d.addSeed("bbbbbbbb")                               // the user creates another wallet: a new index
-        Journal.generation(d.prefs); d.prefs.map["ids"] = "bbbbbbbb"; d.prefs.map["bbbbbbbb.name"] = "y"
+        Journal.generation(d.prefs, "ids"); d.prefs.map["ids"] = "bbbbbbbb"; d.prefs.map["bbbbbbbb.name"] = "y"
         assertTrue(!StoreRepair.run(d, "ids"))              // restart
         assertTrue("seed-aaaaaaaa.enc" in d.files && "aaaaaaaa" in d.keys)
         assertTrue(Journal.entries(d.journal).isEmpty())
@@ -181,5 +181,24 @@ class StoreRepairTest {
         val d = device(); d.addSeed("bbbbbbbb"); d.journal.map["pending"] = mutableSetOf("bbbbbbbb")
         assertTrue(!StoreRepair.run(d, "ids"))
         assertTrue("seed-bbbbbbbb.enc" in d.files)
+    }
+
+    /** BOTH-R2 (round 6): the very first create on an empty install is interrupted after the seed is written. */
+    @Test fun firstCreateOnEmptyInstallIsRolledBack() {
+        val d = FakeStorage()
+        val entry = Journal.Entry(Journal.Op.CREATE, "aaaaaaaa", Journal.generation(d.prefs, "ids"))
+        assertEquals("", d.prefs.map["ids"])                 // initialised, empty index: not a lost one
+        Journal.add(d.journal, entry)
+        d.addSeed("aaaaaaaa")                                 // killed before the index commit
+        assertTrue(StoreRepair.run(d, "ids"))
+        assertTrue(d.files.isEmpty() && d.keys.isEmpty())
+        assertTrue(Journal.entries(d.journal).isEmpty())
+    }
+
+    /** An existing index keeps its wallet list when a generation is added to it. */
+    @Test fun generationKeepsExistingIndex() {
+        val d = device(); d.prefs.map.remove(Journal.GENERATION)
+        Journal.generation(d.prefs, "ids")
+        assertEquals("aaaaaaaa", d.prefs.map["ids"])
     }
 }
