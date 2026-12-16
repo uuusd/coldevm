@@ -3,8 +3,6 @@ package org.coldevm.signer.crypto
 import org.bouncycastle.crypto.digests.RIPEMD160Digest
 import java.math.BigInteger
 import java.security.MessageDigest
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 
 /** One component of a BIP32 path. */
 data class PathComponent(val index: Int, val hardened: Boolean) {
@@ -42,19 +40,29 @@ object Bip32 {
 
     fun master(seed: ByteArray): Node {
         val i = hmac("Bitcoin seed".toByteArray(), seed)
-        val node = Node(i.copyOfRange(0, 32), i.copyOfRange(32, 64))
-        i.fill(0)
-        val k = BigInteger(1, node.key)
-        require(k.signum() > 0 && k < Secp256k1.n) { "invalid master key" }
+        val node = try { Node(i.copyOfRange(0, 32), i.copyOfRange(32, 64)) } finally { i.fill(0) }
+        try {
+            val k = BigInteger(1, node.key)
+            require(k.signum() > 0 && k < Secp256k1.n) { "invalid master key" }
+        } catch (e: Throwable) {
+            node.wipe()
+            throw e
+        }
         return node
     }
 
+    /** Every intermediate node is wiped, also when a step fails. */
     fun derive(seed: ByteArray, path: DerivationPath): Node {
         var node = master(seed)
-        for (c in path.components) {
-            val next = childPrivate(node, c)
+        try {
+            for (c in path.components) {
+                val next = childPrivate(node, c)
+                node.wipe()
+                node = next
+            }
+        } catch (e: Throwable) {
             node.wipe()
-            node = next
+            throw e
         }
         return node
     }
@@ -62,15 +70,19 @@ object Bip32 {
     private fun childPrivate(parent: Node, c: PathComponent): Node {
         val data = if (c.hardened) byteArrayOf(0) + parent.key else Secp256k1.publicKey(parent.key)
         val input = data + ser32(c.raw)
-        val i = hmac(parent.chainCode, input)
-        input.fill(0); data.fill(0)
-        val il = BigInteger(1, i.copyOfRange(0, 32))
-        val k = il.add(BigInteger(1, parent.key)).mod(Secp256k1.n)
-        // Probability ~2^-127; BIP32 says skip to the next index, which no wallet does, so refuse.
-        require(il < Secp256k1.n && k.signum() != 0) { "invalid child key" }
-        val node = Node(Secp256k1.to32(k), i.copyOfRange(32, 64))
-        i.fill(0)
-        return node
+        val i = try { hmac(parent.chainCode, input) } finally { input.fill(0); data.fill(0) }
+        val ilBytes = i.copyOfRange(0, 32)
+        val parentKey = parent.key.copyOf()
+        try {
+            // BigInteger values cannot be cleared; the byte arrays they were made from are.
+            val il = BigInteger(1, ilBytes)
+            val k = il.add(BigInteger(1, parentKey)).mod(Secp256k1.n)
+            // Probability ~2^-127; BIP32 says skip to the next index, which no wallet does, so refuse.
+            require(il < Secp256k1.n && k.signum() != 0) { "invalid child key" }
+            return Node(Secp256k1.to32(k), i.copyOfRange(32, 64))
+        } finally {
+            i.fill(0); ilBytes.fill(0); parentKey.fill(0)
+        }
     }
 
     fun publicChild(parent: PublicNode, index: Int): PublicNode {
@@ -101,6 +113,5 @@ object Bip32 {
 
     private fun ser32(v: Long) = byteArrayOf((v shr 24).toByte(), (v shr 16).toByte(), (v shr 8).toByte(), v.toByte())
 
-    private fun hmac(key: ByteArray, data: ByteArray): ByteArray =
-        Mac.getInstance("HmacSHA512").run { init(SecretKeySpec(key, "HmacSHA512")); doFinal(data) }
+    private fun hmac(key: ByteArray, data: ByteArray): ByteArray = SecretHmac.sha512(key, data)
 }

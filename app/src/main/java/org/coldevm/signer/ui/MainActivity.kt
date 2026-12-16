@@ -156,6 +156,13 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
 
     val home = { screen = if (store.isEmpty) Screen.Welcome else Screen.Tabs(Tab.WALLETS) }
 
+    /** Tells the user when the seed key could not be put into secure hardware on this device. */
+    fun warnIfNoHardware(w: Wallet) {
+        val p = w.seedStore.protection()
+        if (!p.hardware) error = "注意：系统报告 ${w.name} 的种子保护为「${p.label}」，没有确认的 StrongBox 或 TEE 硬件保护。" +
+            "取得 root 权限的攻击者更容易接触到加密密钥。建议只存放小额资产，或换用支持硬件密钥库的设备。"
+    }
+
     fun onScanned(ur: UR) {
         try {
             when (ur.type) {
@@ -217,6 +224,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                         val cipher = activity.authenticate(pending.cipher, "加密保存钱包", pinOnly = pinOnly)
                         withContext(Dispatchers.Default) { store.create(id, name, pending, cipher, seed, pinOnly) }
                         screen = Screen.Wallet(id)
+                        store.find(id)?.let(::warnIfNoHardware)
                     } finally {
                         seed.fill(0)
                     }
@@ -227,7 +235,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                     when (s.tab) {
                         Tab.WALLETS -> WalletsTab(store.wallets, onOpen = { screen = Screen.Wallet(it.id) }, onAdd = { screen = Screen.AddWallet })
                         Tab.SCAN -> ScanTab(onScanned = ::onScanned, onError = { error = it; home() })
-                        Tab.SETTINGS -> SettingsTab(store.wallets.size, addressBook.size, onClearAddressBook = { addressBook.clear(); revision++ })
+                        Tab.SETTINGS -> SettingsTab(store.wallets, addressBook.size, onClearAddressBook = { addressBook.clear(); revision++ })
                     }
                 }
                 TabBar(s.tab) { screen = Screen.Tabs(it) }
@@ -263,6 +271,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                                 seed.fill(0)
                             }
                             screen = Screen.Wallet(w.id)
+                            store.find(w.id)?.let(::warnIfNoHardware)
                         }
                     },
                     onDelete = {
