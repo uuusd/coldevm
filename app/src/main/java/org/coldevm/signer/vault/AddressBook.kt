@@ -29,15 +29,16 @@ class AddressBook(context: Context) {
     /** Records the recipients of a signed transaction. Returns false when the write did not reach the disk. */
     fun remember(chainId: Long, recipients: List<Address>): Boolean {
         if (recipients.isEmpty()) return true
-        val edit = prefs.edit()
-        recipients.distinct().forEach { a ->
-            val key = "$chainId:${a.checksummed.lowercase()}"
-            edit.putInt(key, prefs.getInt(key, 0) + 1)
+        return prefs.saved {
+            recipients.distinct().forEach { a ->
+                val key = "$chainId:${a.checksummed.lowercase()}"
+                putInt(key, prefs.getInt(key, 0) + 1)
+            }
         }
-        return edit.commit()
     }
 
-    fun clear(): Boolean = prefs.edit().clear().commit()
+    /** False when the records could not be cleared; they are then still shown. */
+    fun clear(): Boolean = prefs.saved { clear() }
 
     val size: Int get() = prefs.all.size
 }

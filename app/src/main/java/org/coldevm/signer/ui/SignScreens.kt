@@ -56,8 +56,9 @@ fun ReviewScreen(review: Review, walletName: String, onReject: () -> Unit, onSig
             Label("网络")
             Text(s.chainLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
-        SummaryCard(s)
+        // Warnings first: below a long summary they would start off screen.
         RiskLines(s)
+        SummaryCard(s)
         Small("$walletName · ${review.account.label} · ${s.action} · nonce ${s.nonce}")
         review.origin?.let { Small("请求来源（由联网端声明，不可信）: ${visible(it)}") }
 

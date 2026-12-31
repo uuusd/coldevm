@@ -70,6 +70,8 @@ After connecting, compare account 1's address in both apps.
 - Strict, canonical RLP and ABI decoding: two different byte strings never decode to the same transaction, and the bytes that are hashed are exactly the bytes that were reviewed. The chain id declared in the request must match the one inside the transaction.
 - Before signing, the private key is derived again and checked against the account's cached public key; after signing, the signature is verified and the signer address recovered before it is shown. Deterministic nonces (RFC 6979), low-s.
 - Untrusted QR payloads pass a structural CBOR check before parsing (declared lengths must fit the data, definite lengths only, depth limit, tags only where the Keystone protocol uses them).
+- The recovery words, the BIP39 passphrase and the in-app keyboard are hidden from accessibility services, so a screen reader cannot be used to enter or read them.
+- The stored public record of a wallet has a checksum: after accidental damage its addresses are no longer shown. This does not stop an attacker who can rewrite app data.
 - Dependency checksums are pinned in `gradle/verification-metadata.xml`.
 
 ## Known limitations

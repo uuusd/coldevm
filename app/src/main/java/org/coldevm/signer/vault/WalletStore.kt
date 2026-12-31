@@ -11,6 +11,10 @@ import javax.crypto.Cipher
 /** A settings write did not reach the disk: whatever depended on it is reported as failed, never as done. */
 class StorageException(message: String) : IllegalStateException(message)
 
+/** Detects accidental damage to a wallet's stored public record. Not a seal: whoever can rewrite app data can recompute it. */
+internal fun recordChecksum(vararg parts: String): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(parts.joinToString("|").toByteArray()).toHex()
+
 /** One imported seed. Only public data lives here; the seed itself stays encrypted in [seedStore]. */
 class Wallet(
     val id: String,
@@ -27,8 +31,11 @@ class Wallet(
 /**
  * All wallets on this device. Public, non-secret data (fingerprint, extended public keys) is cached in preferences
  * so lists and the OKX connect QR can be shown without unlocking any seed.
+ *
+ * One instance per process ([get]): start-up repair runs once, before anything is written, and every write holds the
+ * same lock, so a repair can never take a wallet that is just being saved for an interrupted one.
  */
-class WalletStore(private val context: Context) {
+class WalletStore private constructor(private val context: Context) {
     private val prefs = context.getSharedPreferences("wallets", Context.MODE_PRIVATE)
     private val journal = context.getSharedPreferences("wallet_journal", Context.MODE_PRIVATE)
 
@@ -43,17 +50,24 @@ class WalletStore(private val context: Context) {
     /** Records whose seed file is missing are skipped, never deleted: see [StoreRepair]. */
     val wallets: List<Wallet> get() = cache ?: ids().filter { seedStore(it).exists() }.mapNotNull(::read).also { cache = it }
 
-    val isEmpty: Boolean get() = wallets.isEmpty()
+    /** Recorded wallets that cannot be shown: unreadable or damaged record, or missing seed file. Nothing is deleted. */
+    val damaged: Int get() = ids().size - wallets.size
+
+    val isEmpty: Boolean get() = wallets.isEmpty() && damaged == 0
 
     fun find(id: String): Wallet? = wallets.firstOrNull { it.id == id }
 
     private fun read(id: String): Wallet? {
         val fp = prefs.getString("$id.fp", null) ?: return null
-        val keys = prefs.getString("$id.keys", null)?.let { runCatching { EthKeys.deserialize(it) }.getOrNull() } ?: return null
+        val stored = prefs.getString("$id.keys", null) ?: return null
+        // Wallets saved before 0.5.3 have no checksum yet; it is added the next time they sign (see verifyCache).
+        prefs.getString("$id.sum", null)?.let { if (it != recordChecksum(id, fp, stored)) return null }
+        val fingerprint = runCatching { fp.hexToBytes() }.getOrNull()?.takeIf { it.size == 4 } ?: return null
+        val keys = runCatching { EthKeys.deserialize(stored) }.getOrNull() ?: return null
         return Wallet(
             id = id,
             name = prefs.getString("$id.name", id)!!,
-            fingerprint = fp.hexToBytes(),
+            fingerprint = fingerprint,
             keys = keys,
             pinOnly = prefs.getBoolean("$id.pin_only", false),
             strongBox = prefs.getBoolean("$id.strongbox", false),
@@ -66,15 +80,21 @@ class WalletStore(private val context: Context) {
     /** Wallet that already holds this seed (same mnemonic and passphrase), if any. */
     fun duplicateOf(seed: ByteArray): Wallet? = byFingerprint(Bip32.masterFingerprint(seed))
 
-    fun newId(): String = ByteArray(4).also { SecureRandom().nextBytes(it) }.toHex()
+    /** An id no wallet, seed file or unfinished operation uses: a reused one would overwrite another wallet's seed. */
+    fun newId(): String {
+        val pending = Journal.entries(journal).map { it.id }.toSet()
+        return freshId({ ByteArray(4).also { SecureRandom().nextBytes(it) }.toHex() }) { it in ids() || it in pending || seedStore(it).exists() }
+    }
 
     fun defaultName(): String = "钱包 ${ids().size + 1}"
 
     fun seedStore(id: String): SeedStore = SeedStore.forWallet(context, id)
 
-    /** Encrypts the seed with an authenticated cipher from [SeedStore.newEncryptCipher] and records the wallet. */
-    /** Journalled before the seed is written: an interrupted create is wiped at the next start (see [StoreRepair]). */
-    fun create(id: String, name: String, pending: SeedStore.PendingKey, authenticatedCipher: Cipher, seed: ByteArray, pinOnly: Boolean) {
+    /**
+     * Encrypts the seed with an authenticated cipher from [SeedStore.newEncryptCipher] and records the wallet.
+     * Journalled before the seed is written: an interrupted create is wiped at the next start (see [StoreRepair]).
+     */
+    @Synchronized fun create(id: String, name: String, pending: SeedStore.PendingKey, authenticatedCipher: Cipher, seed: ByteArray, pinOnly: Boolean) {
         val keys = EthKeys.derive(seed)
         val entry = Journal.Entry(Journal.Op.CREATE, id, Journal.generation(prefs, KEY_IDS))
         Journal.add(journal, entry)
@@ -82,8 +102,7 @@ class WalletStore(private val context: Context) {
         try {
             prefs.commitOrRestore {
                 putString("$id.name", name)
-                putString("$id.fp", Bip32.masterFingerprint(seed).toHex())
-                putString("$id.keys", keys.serialize())
+                putKeys(id, Bip32.masterFingerprint(seed), keys.serialize())
                 putBoolean("$id.strongbox", pending.strongBox)
                 putBoolean("$id.pin_only", pinOnly)
                 putString(KEY_IDS, (ids() + id).joinToString(","))
@@ -98,10 +117,14 @@ class WalletStore(private val context: Context) {
         cache = null
     }
 
-    fun rename(id: String, name: String) { prefs.commitOrRestore { putString("$id.name", name) }; cache = null }
+    private fun SharedPreferences.Editor.putKeys(id: String, fp: ByteArray, keys: String) {
+        putString("$id.fp", fp.toHex()); putString("$id.keys", keys); putString("$id.sum", recordChecksum(id, fp.toHex(), keys))
+    }
+
+    @Synchronized fun rename(id: String, name: String) { prefs.commitOrRestore { putString("$id.name", name) }; cache = null }
 
     /** Re-encrypts an already decrypted seed under a new key with different authentication rules. */
-    fun rekey(wallet: Wallet, pending: SeedStore.PendingKey, authenticatedCipher: Cipher, seed: ByteArray, pinOnly: Boolean) {
+    @Synchronized fun rekey(wallet: Wallet, pending: SeedStore.PendingKey, authenticatedCipher: Cipher, seed: ByteArray, pinOnly: Boolean) {
         wallet.seedStore.save(pending, authenticatedCipher, seed)
         // The new key is already in use: on a failed write, correct the restored setting from the Keystore.
         try { prefs.commitOrRestore { putBoolean("${wallet.id}.strongbox", pending.strongBox).putBoolean("${wallet.id}.pin_only", pinOnly) } }
@@ -121,16 +144,19 @@ class WalletStore(private val context: Context) {
      * QR and the own-account list) re-derived from the decrypted seed. On a mismatch the cache is rewritten from the
      * seed and false is returned, so a corrupted cache can never stay in use unnoticed.
      */
-    fun verifyCache(wallet: Wallet, seed: ByteArray): Boolean {
+    @Synchronized fun verifyCache(wallet: Wallet, seed: ByteArray): Boolean {
         val fp = Bip32.masterFingerprint(seed)
         val keys = EthKeys.derive(seed).serialize()
-        if (fp.contentEquals(wallet.fingerprint) && keys == wallet.keys.serialize()) return true
-        prefs.commitOrRestore { putString("${wallet.id}.fp", fp.toHex()).putString("${wallet.id}.keys", keys) }
+        if (fp.contentEquals(wallet.fingerprint) && keys == wallet.keys.serialize()) {
+            if (!prefs.contains("${wallet.id}.sum")) prefs.commitOrRestore { putKeys(wallet.id, fp, keys) }
+            return true
+        }
+        prefs.commitOrRestore { putKeys(wallet.id, fp, keys) }
         cache = null
         return false
     }
 
-    fun delete(wallet: Wallet) {
+    @Synchronized fun delete(wallet: Wallet) {
         // Forget the wallet first: if that write fails nothing is lost and the wallet stays usable.
         // Journalled first, so a delete interrupted after the index write is finished at the next start.
         val entry = Journal.Entry(Journal.Op.DELETE, wallet.id, Journal.generation(prefs, KEY_IDS))
@@ -175,5 +201,11 @@ class WalletStore(private val context: Context) {
 
     companion object {
         private const val KEY_IDS = "ids"
+        @Volatile private var instance: WalletStore? = null
+
+        fun get(context: Context): WalletStore =
+            instance ?: synchronized(this) { instance ?: WalletStore(context.applicationContext).also { instance = it } }
+
+        internal fun freshId(next: () -> String, taken: (String) -> Boolean): String = generateSequence(next).first { !taken(it) }
     }
 }

@@ -104,7 +104,10 @@ class EthKeys(val purposeFingerprint: ByteArray, val accountNodes: List<Bip32.Pu
             val (fp, nodes) = s.split(";").also { require(it.size == 2) }
             return EthKeys(fp.hexToBytes(), nodes.split(",").map { n ->
                 val (k, c) = n.split(":")
-                Bip32.PublicNode(k.hexToBytes(), c.hexToBytes())
+                val key = k.hexToBytes(); val chain = c.hexToBytes()
+                require(key.size == 33 && chain.size == 32) { "stored key sizes" }
+                org.coldevm.signer.crypto.Secp256k1.decodePoint(key) // throws when it is not a point on the curve
+                Bip32.PublicNode(key, chain)
             })
         }
     }
