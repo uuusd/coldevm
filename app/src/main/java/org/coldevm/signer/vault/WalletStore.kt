@@ -53,9 +53,16 @@ class WalletStore private constructor(private val context: Context) {
     /** Records whose seed file is missing are skipped, never deleted: see [StoreRepair]. */
     val wallets: List<Wallet> get() = cache ?: ids().filter { seedStore(it).exists() }.mapNotNull(::read).also { cache = it }
 
-    /** Recorded wallets that cannot be shown: unreadable or damaged record, or missing seed file. Nothing is deleted. */
+    /**
+     * Wallets that cannot be shown: unreadable or damaged record, missing seed file, or a seed file without any record
+     * (Android opens a damaged settings file as an empty one). Nothing is deleted.
+     */
     val damaged: List<DamagedRecord> get() = ids().filter { id -> wallets.none { it.id == id } }
-        .map { DamagedRecord(it, prefs.all["$it.name"] as? String ?: it) }
+        .map { DamagedRecord(it, prefs.all["$it.name"] as? String ?: it) } + unrecorded().map { DamagedRecord(it, "未知钱包（记录已丢失）") }
+
+    /** Seed files the index does not know, except those of an operation that is still running or waits for repair. */
+    private fun unrecorded(): List<String> =
+        StoreRepair.unrecorded(context.noBackupFilesDir.list()?.toList().orEmpty(), ids(), Journal.entries(journal).map { it.id })
 
     val isEmpty: Boolean get() = wallets.isEmpty() && damaged.isEmpty()
 
@@ -90,7 +97,7 @@ class WalletStore private constructor(private val context: Context) {
         return freshId({ ByteArray(4).also { SecureRandom().nextBytes(it) }.toHex() }) { it in ids() || it in pending || seedStore(it).exists() }
     }
 
-    fun defaultName(): String = "钱包 ${ids().size + 1}"
+    fun defaultName(): String = freeName(ids().size + 1, prefs.all.filterKeys { it.endsWith(".name") }.values)
 
     fun seedStore(id: String): SeedStore = SeedStore.forWallet(context, id)
 
@@ -211,6 +218,10 @@ class WalletStore private constructor(private val context: Context) {
 
         fun get(context: Context): WalletStore =
             instance ?: synchronized(this) { instance ?: WalletStore(context.applicationContext).also { instance = it } }
+
+        /** "钱包 n" with the first n from [from] on that is not taken: the name tells wallets apart when signing. */
+        internal fun freeName(from: Int, taken: Collection<Any?>): String =
+            generateSequence(from) { it + 1 }.map { "钱包 $it" }.first { it !in taken }
 
         internal fun freshId(next: () -> String, taken: (String) -> Boolean): String = generateSequence(next).first { !taken(it) }
     }

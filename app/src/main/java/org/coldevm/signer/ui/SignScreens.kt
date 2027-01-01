@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,24 +34,27 @@ import org.coldevm.signer.evm.RecipientStatus
 import org.coldevm.signer.evm.Risk
 import org.coldevm.signer.evm.TxSummary
 import org.coldevm.signer.vault.Review
+import kotlinx.coroutines.launch
 
 private val SmallSize = 12.sp
 private val AddressSize = 13.sp
 
 /**
  * Compact review: network, what leaves the wallet, to whom, and every warning on one screen; the raw fields are one
- * tap away (opened automatically when something is red). Sign and reject stay fixed at the bottom.
+ * tap away (opened automatically when something is red). Sign and reject stay fixed at the bottom; signing needs every
+ * recipient and key value to have been on the screen (see [MustSee]).
  */
 @Composable
 fun ReviewScreen(review: Review, walletName: String, onReject: () -> Unit, onSign: () -> Unit) {
     var acknowledged by remember { mutableStateOf(false) }
+    val mustSee = remember { MustSee() }
     val s = review.summary
     var details by remember { mutableStateOf(s.worstRisk == Risk.DANGER) }
 
     Page(
         "审阅交易",
         onReject,
-        bottomBar = { SignBar(s.worstRisk, s.needsAcknowledgement, acknowledged, { acknowledged = it }, onReject, onSign) },
+        bottomBar = { SignBar(mustSee, s.worstRisk, s.needsAcknowledgement, acknowledged, { acknowledged = it }, onReject, onSign) },
     ) {
         InfoCard {
             Label("网络")
@@ -58,7 +62,7 @@ fun ReviewScreen(review: Review, walletName: String, onReject: () -> Unit, onSig
         }
         // Warnings first: below a long summary they would start off screen.
         RiskLines(s)
-        SummaryCard(s)
+        SummaryCard(s, mustSee)
         Small("$walletName · ${review.account.label} · ${s.action} · nonce ${s.nonce}")
         review.origin?.let { Small("请求来源（由联网端声明，不可信）: ${visible(it)}") }
 
@@ -77,9 +81,10 @@ private fun Small(text: String) {
 /** Fixed bottom bar: the acknowledgement (when needed) and side-by-side reject / sign buttons. */
 @Composable
 private fun ColumnScope.SignBar(
-    risk: Risk, needsAck: Boolean, acknowledged: Boolean, onAck: (Boolean) -> Unit,
+    mustSee: MustSee, risk: Risk, needsAck: Boolean, acknowledged: Boolean, onAck: (Boolean) -> Unit,
     onReject: () -> Unit, onSign: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     HorizontalDivider()
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp, vertical = 8.dp)) {
         if (needsAck) {
@@ -90,7 +95,8 @@ private fun ColumnScope.SignBar(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) { Text("拒绝") }
-            Button(
+            if (mustSee.left > 0) Button(onClick = { scope.launch { mustSee.showNext() } }, modifier = Modifier.weight(2f)) { Text("还有 ${mustSee.left} 项没看到，点此查看") }
+            else Button(
                 onClick = onSign,
                 enabled = !needsAck || acknowledged,
                 colors = if (risk == Risk.DANGER) ButtonDefaults.buttonColors(containerColor = DangerColor) else ButtonDefaults.buttonColors(),
@@ -102,7 +108,7 @@ private fun ColumnScope.SignBar(
 
 /** The few facts that matter most, in large type: amount, recipient and what we know about the recipient. */
 @Composable
-private fun SummaryCard(s: TxSummary) {
+private fun SummaryCard(s: TxSummary, mustSee: MustSee) {
     val color = when (s.worstRisk) { Risk.DANGER -> DangerColor; Risk.WARN -> WarnColor; Risk.INFO -> Green }
     InfoCard(color = color.copy(alpha = 0.12f)) {
         if (s.headlines.isEmpty()) {
@@ -111,12 +117,12 @@ private fun SummaryCard(s: TxSummary) {
             if (s.effect != null) Small(s.action)
         } else {
             s.effect?.let { Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-            s.headlines.forEachIndexed { i, h -> if (i > 0) HorizontalDivider(); Payment(h) }
+            s.headlines.forEachIndexed { i, h -> if (i > 0) HorizontalDivider(); Payment(h, i, mustSee) }
         }
         // Spender, allowance, beneficiaries and limits decide the effect: on the first screen, never only in details.
-        s.keyFields.forEach { f ->
+        s.keyFields.forEachIndexed { i, f ->
             Label(f.label)
-            Mono(f.value, f.highlight, fontSize = SmallSize)
+            Mono(f.value, f.highlight, fontSize = SmallSize, modifier = mustSee.mark("field $i"))
         }
         HorizontalDivider()
         val feeColor = when (s.feeRisk) { Risk.DANGER -> DangerColor; Risk.WARN -> WarnColor; Risk.INFO -> MaterialTheme.colorScheme.onSurface }
@@ -125,16 +131,16 @@ private fun SummaryCard(s: TxSummary) {
 }
 
 @Composable
-private fun Payment(h: Headline) {
+private fun Payment(h: Headline, index: Int, mustSee: MustSee) {
     if (h.via != null) {
         Text("调用参数中的数量 ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Small("资产效果未知：取决于未知合约的代码")
     } else Text("转出 ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
     Label(when { h.via != null -> "调用参数中的收款地址"; h.status == RecipientStatus.PROTOCOL -> "存入合约"; else -> "收款地址" })
-    Mono(h.to, highlight = h.alert == null && h.via == null, fontSize = AddressSize)
+    Mono(h.to, highlight = h.alert == null && h.via == null, fontSize = AddressSize, modifier = mustSee.mark("to $index"))
     if (h.via != null) {
         Label("经由未知合约")
-        Mono(h.via, fontSize = SmallSize)
+        Mono(h.via, fontSize = SmallSize, modifier = mustSee.mark("via $index"))
     }
     when {
         h.alert != null -> Text(h.alert, color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
