@@ -22,7 +22,7 @@ Online device (OKX / Rabby)                   Offline phone (ColdEVM)
 
 1. Download `coldevm-<version>.apk` from [GitHub Releases](../../releases), **verify it** (below), copy it to the offline phone over USB and install it. Or build it yourself.
 2. The manifest never requests `INTERNET`; GrapheneOS's app info shows no Network permission.
-3. The offline phone must have a screen lock. ⚠️ Never remove the screen lock later: Android permanently invalidates the Keystore keys and you would have to re-import your mnemonic.
+3. The offline phone must have a screen lock. ⚠️ Never remove the screen lock later: Android permanently invalidates the Keystore keys and you would have to re-import your mnemonic. Re-importing the same mnemonic repairs the existing wallet in place.
 
 ## Verifying the APK
 
