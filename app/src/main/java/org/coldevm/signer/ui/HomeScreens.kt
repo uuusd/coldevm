@@ -114,7 +114,6 @@ private fun isDeleteWord(s: String) = s.trim().let { it == "DELETE" }
 @Composable
 fun ScanTab(onScanned: (UR) -> Unit, onError: (String) -> Unit) {
     Page("Scan a signing request", bottomInset = false) {
-        Label("Scan the animated QR code shown by OKX Wallet")
         UrScanner(onResult = onScanned, onError = onError)
     }
 }
