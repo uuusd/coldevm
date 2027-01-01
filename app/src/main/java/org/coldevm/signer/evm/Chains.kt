@@ -31,7 +31,7 @@ object Chains {
         Chain(59144, "Linea", "ETH", "0.01"),
         Chain(81457, "Blast", "ETH", "0.01", l1DataFee = true),
         Chain(534352, "Scroll", "ETH", "0.01", l1DataFee = true),
-        Chain(11155111, "Sepolia 测试网", "SepoliaETH", "1", testnet = true),
+        Chain(11155111, "Sepolia testnet", "SepoliaETH", "1", testnet = true),
     ).associateBy { it.id }
 
     fun find(id: Long): Chain? = list[id]

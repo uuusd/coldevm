@@ -13,7 +13,7 @@ class InteropRabbyTest {
 
     @Test fun writeHdKeyUr() {
         assumeTrue(dir != null)
-        val enc = UREncoder(UR(KeystoneUr.TYPE_HDKEY, KEYS.standardHdKey(MFP, "钱包 1")), 200, 10, 0)
+        val enc = UREncoder(UR(KeystoneUr.TYPE_HDKEY, KEYS.standardHdKey(MFP, "Wallet 1")), 200, 10, 0)
         File(dir, "hdkey.txt").writeText((0 until enc.seqLen * 3).joinToString("\n") { enc.nextPart().uppercase() })
     }
 }

@@ -22,7 +22,7 @@ data class DerivationPath(val components: List<PathComponent>) {
             return DerivationPath(parts.map { p ->
                 val hardened = p.endsWith("'") || p.endsWith("h")
                 val v = (if (hardened) p.dropLast(1) else p).toLong()
-                require(v in 0 until 0x80000000L) { "路径索引越界: $path" }
+                require(v in 0 until 0x80000000L) { "Path index out of range: $path" }
                 PathComponent(v.toInt(), hardened)
             })
         }

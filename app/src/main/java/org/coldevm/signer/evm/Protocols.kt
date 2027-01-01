@@ -10,7 +10,7 @@ class ProtocolContract(
     val chainId: Long,
     val address: Address,
     val kind: ProtocolKind,
-    /** Shown to the user, e.g. "Aave V3 Pool" or "Spark spUSDC 金库". */
+    /** Shown to the user, e.g. "Aave V3 Pool" or "Spark spUSDC vault". */
     val name: String,
     /** Underlying asset symbol and decimals: vault asset, Benqi underlying, or the wrapped native coin of a gateway. */
     val assetSymbol: String? = null,
@@ -53,11 +53,11 @@ object Protocols {
 
     private val list: List<ProtocolContract> = buildList {
         aavePools.forEach { (c, p) -> add(ProtocolContract(c, a(p), ProtocolKind.AAVE_POOL, "Aave V3 Pool")) }
-        aaveGateways.forEach { (c, g) -> add(ProtocolContract(c, a(g), ProtocolKind.AAVE_GATEWAY, "Aave V3 原生币存取入口")) }
+        aaveGateways.forEach { (c, g) -> add(ProtocolContract(c, a(g), ProtocolKind.AAVE_GATEWAY, "Aave V3 native coin gateway")) }
         add(ProtocolContract(1, a("0xC13e21B648A5Ee794902342038FF3aDAB66BE987"), ProtocolKind.AAVE_POOL, "SparkLend Pool"))
-        add(ProtocolContract(1, a("0xBD7D6a9ad7865463DE44B05F04559f65e3B11704"), ProtocolKind.AAVE_GATEWAY, "SparkLend 原生币存取入口"))
+        add(ProtocolContract(1, a("0xBD7D6a9ad7865463DE44B05F04559f65e3B11704"), ProtocolKind.AAVE_GATEWAY, "SparkLend native coin gateway"))
         fun vault(c: Long, addr: String, share: String, sd: Int, asset: String, ad: Int) =
-            add(ProtocolContract(c, a(addr), ProtocolKind.VAULT, "Spark $share 金库", asset, ad, share, sd))
+            add(ProtocolContract(c, a(addr), ProtocolKind.VAULT, "Spark $share vault", asset, ad, share, sd))
         vault(1, "0xfE6eb3b609a7C8352A241f7F3A21CEA4e9209B8f", "spETH", 18, "WETH", 18)
         vault(1, "0x80128DbB9f07b93DDE62A6daeadb69ED14a7D354", "spPYUSD", 6, "PYUSD", 6)
         vault(1, "0x28B3a8fb53B741A8Fd78c0fb9A6B2393d896a43d", "spUSDC", 6, "USDC", 6)
@@ -70,7 +70,7 @@ object Protocols {
         vault(42161, "0x45d91340B3B7B96985A72b5c678F7D9e8D664b62", "spUSDT", 6, "USDT0", 6)
         vault(42161, "0x940098b108fB7D0a7E374f6eDED7760787464609", "sUSDC", 18, "USDC", 6)
         fun benqi(addr: String, qi: String, und: String, ud: Int, native: Boolean = false) =
-            add(ProtocolContract(43114, a(addr), ProtocolKind.BENQI_MARKET, "Benqi $qi 市场", und, ud, qi, 8, native))
+            add(ProtocolContract(43114, a(addr), ProtocolKind.BENQI_MARKET, "Benqi $qi market", und, ud, qi, 8, native))
         benqi("0x5C0401e81Bc07Ca70fAD469b451682c0d747Ef1c", "qiAVAX", "AVAX", 18, native = true)
         benqi("0xF362feA9659cf036792c9cb02f8ff8198E21B4cB", "qisAVAX", "sAVAX", 18)
         benqi("0x89a415b3D20098E6A6C8f7a59001C67BD3129821", "qiBTC.b", "BTC.b", 8)
@@ -86,7 +86,7 @@ object Protocols {
     fun find(chainId: Long, address: Address): ProtocolContract? = list.firstOrNull { it.chainId == chainId && it.address == address }
 
     /** "Aave V3 Pool (Avalanche C-Chain)" style label for an approval spender or call target. */
-    fun label(p: ProtocolContract): String = "${p.name}（${Chains.find(p.chainId)?.name ?: "chainId ${p.chainId}"}）"
+    fun label(p: ProtocolContract): String = "${p.name} (${Chains.find(p.chainId)?.name ?: "chainId ${p.chainId}"})"
 
     /** 4-byte selector of a function signature, computed rather than copied. */
     fun selector(signature: String): String = Keccak.hash(signature.toByteArray()).copyOfRange(0, 4).toHex()

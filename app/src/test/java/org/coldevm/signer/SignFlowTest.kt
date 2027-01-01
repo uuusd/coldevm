@@ -75,7 +75,7 @@ class SignFlowTest {
     @Test fun eip1559SignRoundTrip() {
         val tx = eip1559Tx(137, 1, bob, ETHER)
         val r = review(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, path = "m/44'/60'/0'/0/2", chainId = 137))
-        assertEquals("账户 3", r.account.label)
+        assertEquals("Account 3", r.account.label)
         assertEquals("1 POL", r.summary.headlines.single().amount)
         assertEquals("0.00063 POL", r.summary.maxFee)
         val sig = SignLogic.sign(SEED, r.account, r.tx, tx)
@@ -100,7 +100,7 @@ class SignFlowTest {
         val h = r.summary.headlines.single()
         assertEquals("12.5 USDT", h.amount)
         assertEquals(bob.checksummed, h.to)
-        assertEquals("转账 USDT", r.summary.action)
+        assertEquals("Transfer USDT", r.summary.action)
         assertEquals(Risk.INFO, r.summary.worstRisk)
         assertEquals(listOf(bob), r.summary.recipients)
     }
@@ -109,7 +109,7 @@ class SignFlowTest {
         // USDT's Polygon address on Ethereum is not USDT.
         val data = call("a9059cbb", word(bob), word(BigInteger.valueOf(12_500_000)))
         val r = review(signRequest(eip1559Tx(1, 0, usdtPolygon, BigInteger.ZERO, data, gas = 65000), EvmTx.DATA_TYPED_TRANSACTION))
-        assertTrue(r.summary.headlines.single().amount.contains("原始数量"))
+        assertTrue(r.summary.headlines.single().amount.contains("raw amount"))
         // Unverified contract (EVM-R1, round 3): red, needs the tick.
         assertEquals(Risk.DANGER, r.summary.worstRisk)
     }
@@ -119,11 +119,11 @@ class SignFlowTest {
         val r = review(signRequest(eip1559Tx(137, 0, usdtPolygon, BigInteger.ZERO, call("095ea7b3", word(bob), word(unlimited)), gas = 60000), EvmTx.DATA_TYPED_TRANSACTION))
         assertEquals(Risk.DANGER, r.summary.worstRisk)
         assertTrue(r.summary.needsAcknowledgement)
-        assertTrue(r.summary.warnings.any { it.second.contains("无限额度") })
+        assertTrue(r.summary.warnings.any { it.second.contains("unlimited") })
         assertTrue(r.summary.headlines.isEmpty())
 
         val revoke = review(signRequest(eip1559Tx(137, 0, usdtPolygon, BigInteger.ZERO, call("095ea7b3", word(bob), word(BigInteger.ZERO)), gas = 60000), EvmTx.DATA_TYPED_TRANSACTION))
-        assertEquals("撤销授权", revoke.summary.action)
+        assertEquals("Revoke approval", revoke.summary.action)
         assertEquals(Risk.INFO, revoke.summary.worstRisk)
 
         val nft = review(signRequest(eip1559Tx(1, 0, bob, BigInteger.ZERO, call("a22cb465", word(usdtPolygon), word(BigInteger.ONE)), gas = 60000), EvmTx.DATA_TYPED_TRANSACTION))
@@ -131,7 +131,7 @@ class SignFlowTest {
         // A bool that is neither 0 nor 1 is malformed: blind-sign warning, not "revoke".
         val bad = review(signRequest(eip1559Tx(1, 0, bob, BigInteger.ZERO, call("a22cb465", word(usdtPolygon), word(BigInteger.TWO)), gas = 60000), EvmTx.DATA_TYPED_TRANSACTION))
         assertEquals(Risk.DANGER, bad.summary.worstRisk)
-        assertEquals("合约调用", bad.summary.action)
+        assertEquals("Contract call", bad.summary.action)
     }
 
     @Test fun unknownCallAndDirtyAddressWord() {
@@ -181,36 +181,36 @@ class SignFlowTest {
 
     @Test fun rejections() {
         val tx = eip1559Tx(1, 0, bob, ETHER)
-        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, fp = "deadbeef".hexToBytes()), "主指纹不匹配")
-        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, path = "m/44'/60'/1'/0/0/0"), "路径")
-        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, path = "m/44'/61'/0'/0/0"), "路径")
-        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, path = "m/44'/60'/0'/0/100"), "路径")
-        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, path = "m/44'/60'/0'/1/0"), "路径")
-        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, path = "m/44'/60'/10'/0/0"), "路径")
-        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, address = bob.bytes), "地址")
-        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, address = bob.checksummed.toByteArray()), "地址")
+        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, fp = "deadbeef".hexToBytes()), "fingerprint does not match")
+        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, path = "m/44'/60'/1'/0/0/0"), "path")
+        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, path = "m/44'/61'/0'/0/0"), "path")
+        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, path = "m/44'/60'/0'/0/100"), "path")
+        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, path = "m/44'/60'/0'/1/0"), "path")
+        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, path = "m/44'/60'/10'/0/0"), "path")
+        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, address = bob.bytes), "address")
+        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, address = bob.checksummed.toByteArray()), "address")
         // Empty (JS SDK given "0x…") or uninterpretable address fields are ignored, as the firmware does.
         review(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, address = ByteArray(0)))
         review(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, address = ACCOUNT0.checksummed.toByteArray()))
         review(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, address = ACCOUNT0.checksummed.substring(2).lowercase().toByteArray()))
-        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, chainId = 56), "链 ID")
-        rejected(signRequest(tx, EvmTx.DATA_LEGACY), "无法解析")
-        rejected(signRequest(legacyTx(1, 0, bob, ETHER), EvmTx.DATA_TYPED_TRANSACTION), "未知的交易类型")
-        rejected(signRequest("hello".toByteArray(), EvmTx.DATA_PERSONAL_MESSAGE), "消息签名")
-        rejected(signRequest("{}".toByteArray(), EvmTx.DATA_TYPED_DATA), "消息签名")
+        rejected(signRequest(tx, EvmTx.DATA_TYPED_TRANSACTION, chainId = 56), "chain ID")
+        rejected(signRequest(tx, EvmTx.DATA_LEGACY), "Cannot parse")
+        rejected(signRequest(legacyTx(1, 0, bob, ETHER), EvmTx.DATA_TYPED_TRANSACTION), "Unknown transaction type")
+        rejected(signRequest("hello".toByteArray(), EvmTx.DATA_PERSONAL_MESSAGE), "message signing")
+        rejected(signRequest("{}".toByteArray(), EvmTx.DATA_TYPED_DATA), "message signing")
         rejected(signRequest(byteArrayOf(4) + tx.copyOfRange(1, tx.size), EvmTx.DATA_TYPED_TRANSACTION), "EIP-7702")
         rejected(signRequest(byteArrayOf(1) + tx.copyOfRange(1, tx.size), EvmTx.DATA_TYPED_TRANSACTION), "2930")
         // Pre-EIP-155 legacy (6 fields, no chain id).
         val noChain = RlpEnc.list(RlpEnc.uint(0), RlpEnc.uint(GWEI), RlpEnc.uint(21000), RlpEnc.bytes(bob.bytes), RlpEnc.uint(ETHER), RlpEnc.bytes(ByteArray(0)))
-        rejected(signRequest(noChain, EvmTx.DATA_LEGACY), "重放")
+        rejected(signRequest(noChain, EvmTx.DATA_LEGACY), "replay")
         // Trailing garbage and non-canonical encodings.
-        rejected(signRequest(tx + byteArrayOf(0), EvmTx.DATA_TYPED_TRANSACTION), "多余字节")
+        rejected(signRequest(tx + byteArrayOf(0), EvmTx.DATA_TYPED_TRANSACTION), "Trailing bytes")
         val leadingZeroNonce = byteArrayOf(2) + RlpEnc.list(RlpEnc.uint(1), RlpEnc.bytes(byteArrayOf(0, 1)), RlpEnc.uint(GWEI), RlpEnc.uint(GWEI), RlpEnc.uint(21000),
             RlpEnc.bytes(bob.bytes), RlpEnc.uint(ETHER), RlpEnc.bytes(ByteArray(0)), RlpEnc.list())
-        rejected(signRequest(leadingZeroNonce, EvmTx.DATA_TYPED_TRANSACTION), "前导零")
+        rejected(signRequest(leadingZeroNonce, EvmTx.DATA_TYPED_TRANSACTION), "leading zero")
         val singleByteLong = byteArrayOf(2) + RlpEnc.list(RlpEnc.uint(1), byteArrayOf(0x81.toByte(), 5), RlpEnc.uint(GWEI), RlpEnc.uint(GWEI), RlpEnc.uint(21000),
             RlpEnc.bytes(bob.bytes), RlpEnc.uint(ETHER), RlpEnc.bytes(ByteArray(0)), RlpEnc.list())
-        rejected(signRequest(singleByteLong, EvmTx.DATA_TYPED_TRANSACTION), "非规范")
+        rejected(signRequest(singleByteLong, EvmTx.DATA_TYPED_TRANSACTION), "on-canonical")
         // Priority fee above max fee.
         rejected(signRequest(eip1559Tx(1, 0, bob, ETHER, maxPriority = GWEI.multiply(BigInteger.TEN), maxFee = GWEI), EvmTx.DATA_TYPED_TRANSACTION), "maxPriorityFeePerGas")
         // Missing fingerprint.

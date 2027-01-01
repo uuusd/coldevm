@@ -126,34 +126,34 @@ object KeystoneUr {
 
     fun decodeSignRequest(cbor: ByteArray): SignRequest {
         CborGuard.check(cbor)
-        val map = CborDecoder.decode(cbor).singleOrNull() as? CborMap ?: throw IllegalArgumentException("签名请求不是 CBOR map")
+        val map = CborDecoder.decode(cbor).singleOrNull() as? CborMap ?: throw IllegalArgumentException("The signing request is not a CBOR map")
         val requestId = (map.get(uint(1)) as? ByteString)?.bytes
         // Keystone request ids are UUIDs; anything else is not a request from a Keystone-compatible wallet.
-        require(requestId == null || requestId.size == 16) { "请求 ID 长度无效" }
-        val signData = (map.get(uint(2)) as? ByteString)?.bytes ?: throw IllegalArgumentException("缺少待签数据")
-        val dataType = (map.get(uint(3)) as? UnsignedInteger)?.value?.let(::smallInt) ?: throw IllegalArgumentException("缺少数据类型")
+        require(requestId == null || requestId.size == 16) { "Invalid length of the request ID" }
+        val signData = (map.get(uint(2)) as? ByteString)?.bytes ?: throw IllegalArgumentException("The data to sign is missing")
+        val dataType = (map.get(uint(3)) as? UnsignedInteger)?.value?.let(::smallInt) ?: throw IllegalArgumentException("The data type is missing")
         val chainId = map.get(uint(4))?.let { item ->
-            val v = (item as? UnsignedInteger)?.value ?: throw IllegalArgumentException("链 ID 格式错误")
-            require(v.bitLength() <= 53) { "链 ID 超出范围: $v" }
+            val v = (item as? UnsignedInteger)?.value ?: throw IllegalArgumentException("Malformed chain ID")
+            require(v.bitLength() <= 53) { "Chain ID out of range: $v" }
             v.toLong()
         }
-        val keypath = map.get(uint(5)) as? CborMap ?: throw IllegalArgumentException("缺少派生路径")
-        val address = map.get(uint(6))?.let { (it as? ByteString)?.bytes ?: throw IllegalArgumentException("地址格式错误") }
+        val keypath = map.get(uint(5)) as? CborMap ?: throw IllegalArgumentException("The derivation path is missing")
+        val address = map.get(uint(6))?.let { (it as? ByteString)?.bytes ?: throw IllegalArgumentException("Malformed address") }
         val origin = (map.get(uint(7)) as? UnicodeString)?.string
 
-        val comps = (keypath.get(uint(1)) as? CborArray)?.dataItems ?: throw IllegalArgumentException("缺少路径分量")
-        require(comps.size % 2 == 0) { "路径分量格式错误" }
+        val comps = (keypath.get(uint(1)) as? CborArray)?.dataItems ?: throw IllegalArgumentException("The path components are missing")
+        require(comps.size % 2 == 0) { "Malformed path component" }
         val path = comps.chunked(2).map { (idx, hardened) ->
             val h = when ((hardened as? SimpleValue)?.takeIf { it.tag == null }?.simpleValueType) {
                 SimpleValueType.TRUE -> true
                 SimpleValueType.FALSE -> false
-                else -> throw IllegalArgumentException("路径分量格式错误")
+                else -> throw IllegalArgumentException("Malformed path component")
             }
-            val i = (idx as? UnsignedInteger)?.value?.let(::smallInt) ?: throw IllegalArgumentException("不允许通配路径")
+            val i = (idx as? UnsignedInteger)?.value?.let(::smallInt) ?: throw IllegalArgumentException("Wildcard paths are not allowed")
             PathComponent(i, h)
         }
         val fp = (keypath.get(uint(2)) as? UnsignedInteger)?.value?.let { v ->
-            require(v.bitLength() <= 32) { "主指纹超出 32 位: $v" }
+            require(v.bitLength() <= 32) { "The master fingerprint exceeds 32 bits: $v" }
             val l = v.toLong()
             byteArrayOf((l shr 24).toByte(), (l shr 16).toByte(), (l shr 8).toByte(), l.toByte())
         }
@@ -179,7 +179,7 @@ object KeystoneUr {
 
     /** Rejects values that BigInteger.toInt() would silently truncate (e.g. 2^32 + 44 becoming 44). */
     private fun smallInt(v: BigInteger): Int {
-        require(v.signum() >= 0 && v.bitLength() <= 31) { "数值超出范围: $v" }
+        require(v.signum() >= 0 && v.bitLength() <= 31) { "Value out of range: $v" }
         return v.toInt()
     }
 

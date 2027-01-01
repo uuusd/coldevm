@@ -52,22 +52,22 @@ fun ReviewScreen(review: Review, walletName: String, onReject: () -> Unit, onSig
     var details by remember { mutableStateOf(s.worstRisk == Risk.DANGER) }
 
     Page(
-        "审阅交易",
+        "Review transaction",
         onReject,
         bottomBar = { SignBar(mustSee, s.worstRisk, s.needsAcknowledgement, acknowledged, { acknowledged = it }, onReject, onSign) },
     ) {
         InfoCard {
-            Label("网络")
+            Label("Network")
             Text(s.chainLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
         // Warnings first: below a long summary they would start off screen.
         RiskLines(s)
         SummaryCard(s, mustSee)
         Small("$walletName · ${review.account.label} · ${s.action} · nonce ${s.nonce}")
-        review.origin?.let { Small("请求来源（由联网端声明，不可信）: ${visible(it)}") }
+        review.origin?.let { Small("Request origin (declared by the online device, not trustworthy): ${visible(it)}") }
 
         TextButton(onClick = { details = !details }, modifier = Modifier.padding(0.dp)) {
-            Text(if (details) "收起明细 ▲" else "查看全部明细 ▼", fontSize = 13.sp)
+            Text(if (details) "Hide details ▲" else "Show all details ▼", fontSize = 13.sp)
         }
         if (details) Details(review)
     }
@@ -90,18 +90,18 @@ private fun ColumnScope.SignBar(
         if (needsAck) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onAck(!acknowledged) }) {
                 Checkbox(checked = acknowledged, onCheckedChange = onAck)
-                Text("我已核对，理解上面的风险提示", color = DangerColor, fontSize = 13.sp)
+                Text("I have checked this and understand the warnings above", color = DangerColor, fontSize = 13.sp)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) { Text("拒绝") }
-            if (mustSee.left > 0) Button(onClick = { scope.launch { mustSee.showNext() } }, modifier = Modifier.weight(2f)) { Text("还有 ${mustSee.left} 项没看到，点此查看") }
+            OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) { Text("Reject") }
+            if (mustSee.left > 0) Button(onClick = { scope.launch { mustSee.showNext() } }, modifier = Modifier.weight(2f)) { Text("${mustSee.left} not seen yet, tap to view") }
             else Button(
                 onClick = onSign,
                 enabled = !needsAck || acknowledged,
                 colors = if (risk == Risk.DANGER) ButtonDefaults.buttonColors(containerColor = DangerColor) else ButtonDefaults.buttonColors(),
                 modifier = Modifier.weight(2f),
-            ) { Text("验证身份并签名") }
+            ) { Text("Authenticate and sign") }
         }
     }
 }
@@ -126,30 +126,30 @@ private fun SummaryCard(s: TxSummary, mustSee: MustSee) {
         }
         HorizontalDivider()
         val feeColor = when (s.feeRisk) { Risk.DANGER -> DangerColor; Risk.WARN -> WarnColor; Risk.INFO -> MaterialTheme.colorScheme.onSurface }
-        Text("最高执行手续费 ${s.maxFee}", color = feeColor, fontWeight = if (s.feeRisk == Risk.INFO) FontWeight.Normal else FontWeight.Bold, fontSize = 15.sp)
+        Text("Maximum execution fee ${s.maxFee}", color = feeColor, fontWeight = if (s.feeRisk == Risk.INFO) FontWeight.Normal else FontWeight.Bold, fontSize = 15.sp)
     }
 }
 
 @Composable
 private fun Payment(h: Headline, index: Int, mustSee: MustSee) {
     if (h.via != null) {
-        Text("调用参数中的数量 ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Small("资产效果未知：取决于未知合约的代码")
-    } else Text("转出 ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-    Label(when { h.via != null -> "调用参数中的收款地址"; h.status == RecipientStatus.PROTOCOL -> "存入合约"; else -> "收款地址" })
+        Text("Amount in the call arguments ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Small("Effect on assets unknown: it depends on the code of an unknown contract")
+    } else Text("Send ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    Label(when { h.via != null -> "Recipient in the call arguments"; h.status == RecipientStatus.PROTOCOL -> "Deposit into contract"; else -> "Recipient address" })
     Mono(h.to, highlight = h.alert == null && h.via == null, fontSize = AddressSize, modifier = mustSee.mark("to $index"))
     if (h.via != null) {
-        Label("经由未知合约")
+        Label("Through an unknown contract")
         Mono(h.via, fontSize = SmallSize, modifier = mustSee.mark("via $index"))
     }
     when {
         h.alert != null -> Text(h.alert, color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        h.via != null -> Status("收款人和数量只是这个未知合约调用里的参数，实际效果取决于合约代码，无法离线确认" +
-            (if (h.status == RecipientStatus.SELF) "（参数里的地址是本机账户 ${h.ownLabel}）" else ""), WarnColor)
-        h.status == RecipientStatus.SELF -> Status("✓ 本机自己的账户（${h.ownLabel}）", Green)
-        h.status == RecipientStatus.PROTOCOL -> Status("✓ 存入已识别的协议合约：${h.ownLabel}（地址已离线核对）", Green)
-        h.status == RecipientStatus.KNOWN -> Status("✓ 本机以前在这条链上签过 ${h.timesBefore} 笔给这个地址的转账（签过不代表已到账）。仍请核对完整地址", Green)
-        else -> Status("本机从未签过给这个地址的转账：请逐字核对完整地址，不要只看开头和结尾", WarnColor)
+        h.via != null -> Status("The recipient and amount are only arguments of a call to this unknown contract. The real effect depends on the contract code and cannot be confirmed offline" +
+            (if (h.status == RecipientStatus.SELF) " (the address in the arguments is account ${h.ownLabel} on this device)" else ""), WarnColor)
+        h.status == RecipientStatus.SELF -> Status("✓ An account on this device (${h.ownLabel})", Green)
+        h.status == RecipientStatus.PROTOCOL -> Status("✓ Deposit into a known protocol contract: ${h.ownLabel} (address checked offline)", Green)
+        h.status == RecipientStatus.KNOWN -> Status("✓ This device signed ${h.timesBefore} transfer(s) to this address on this chain before (signed does not mean received). Still check the complete address", Green)
+        else -> Status("This device never signed a transfer to this address: check the complete address character by character, not only its start and end", WarnColor)
     }
 }
 
@@ -173,7 +173,7 @@ private fun RiskLines(s: TxSummary) {
 @Composable
 private fun Details(review: Review) {
     InfoCard {
-        Label("签名账户 · ${review.account.path}")
+        Label("Signing account · ${review.account.path}")
         Mono(review.account.address.checksummed, fontSize = SmallSize)
     }
     InfoCard {
@@ -193,9 +193,9 @@ private fun visible(text: String): String = buildString {
 
 @Composable
 fun SignatureScreen(ur: UR, onDone: () -> Unit) {
-    Page("签名完成") {
-        Text("在 OKX Wallet 中点击“获取签名 / 扫描”，扫描下面的二维码，然后由 OKX 广播交易。")
+    Page("Signed") {
+        Text("In OKX Wallet tap “Get signature / Scan”, scan the QR code below, and OKX broadcasts the transaction.")
         AnimatedUrQr(ur)
-        Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("完成") }
+        Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
     }
 }

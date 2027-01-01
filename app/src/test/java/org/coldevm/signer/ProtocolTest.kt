@@ -53,7 +53,7 @@ class ProtocolTest {
 
         val w = review(43114, aavePoolAvax, call(Protocols.AAVE_WITHDRAW, word(usdcAvax), word(max), word(me)))
         assertEquals(Risk.INFO, w.worstRisk)
-        assertTrue(w.effect!!.contains("全部"))
+        assertTrue(w.effect!!.startsWith("Withdraw all"))
         assertTrue(w.headlines.isEmpty())
     }
 
@@ -65,7 +65,7 @@ class ProtocolTest {
         // Another of my own accounts is not red, but it is pointed out (2026-12-06 audit EVM-M2).
         val other = review(43114, aavePoolAvax, call(Protocols.AAVE_WITHDRAW, word(usdcAvax), word(n(1)), word(KEYS.standard(3).address)))
         assertEquals(Risk.WARN, other.worstRisk)
-        assertTrue(other.warnings.any { it.second.contains("另一个账户") })
+        assertTrue(other.warnings.any { it.second.contains("another account") })
         // The signing account itself is plain.
         assertEquals(Risk.INFO, review(43114, aavePoolAvax, call(Protocols.AAVE_WITHDRAW, word(usdcAvax), word(n(1)), word(me))).worstRisk)
     }
@@ -74,7 +74,7 @@ class ProtocolTest {
         // The Avalanche pool address on Ethereum is not Aave there: unknown call.
         val s = review(1, aavePoolAvax, call(Protocols.AAVE_SUPPLY, word(usdcAvax), word(n(1)), word(me), word(BigInteger.ZERO)))
         assertEquals(Risk.DANGER, s.worstRisk)
-        assertEquals("合约调用", s.action)
+        assertEquals("Contract call", s.action)
     }
 
     @Test fun approvalsToProtocols() {

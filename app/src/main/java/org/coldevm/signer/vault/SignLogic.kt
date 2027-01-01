@@ -30,27 +30,27 @@ object SignLogic {
         own: Map<Address, String> = keys.all.associate { it.address to it.label },
         history: RecipientHistory = RecipientHistory.EMPTY,
     ): Review {
-        val fp = req.sourceFingerprint ?: throw RejectedException("请求中缺少主指纹，拒绝签名")
+        val fp = req.sourceFingerprint ?: throw RejectedException("The request has no master fingerprint. Refusing to sign")
         if (!fp.contentEquals(masterFingerprint)) {
-            throw RejectedException("主指纹不匹配（请求 ${fp.toHex()}，本机 ${masterFingerprint.toHex()}）。这个请求不是发给本钱包的。")
+            throw RejectedException("The master fingerprint does not match (request ${fp.toHex()}, this device ${masterFingerprint.toHex()}). This request is not for this wallet.")
         }
-        val account = keys.resolve(req.path) ?: throw RejectedException("请求的路径 ${req.path} 不是本钱包提供的账户路径，拒绝签名")
+        val account = keys.resolve(req.path) ?: throw RejectedException("The requested path ${req.path} is not an account path of this wallet. Refusing to sign")
         // The optional address is only a cross-check (the Keystone firmware ignores it, and the JS SDK turns a
         // "0x…" string into an empty buffer). The account is always the one derived from the path. When the field
         // holds a recognisable address it must match.
         declaredAddress(req.address)?.let { declared ->
-            if (declared != account.address) throw RejectedException("请求中的地址 ${declared.checksummed} 与路径 ${req.path} 对应的地址不一致，拒绝签名")
+            if (declared != account.address) throw RejectedException("The address ${declared.checksummed} in the request does not match the address of path ${req.path}. Refusing to sign")
         }
         val tx = try {
             EvmTx.parse(req.dataType, req.signData)
         } catch (e: UnsupportedTx) {
-            throw RejectedException(e.message ?: "不支持的请求")
+            throw RejectedException(e.message ?: "Unsupported request")
         } catch (e: Exception) {
-            throw RejectedException("无法解析交易数据（${e.message}），拒绝盲签")
+            throw RejectedException("Cannot parse the transaction (${e.message}). Refusing to sign blindly")
         }
         // The chain id the online wallet declares must be the one inside the signed bytes.
         if (req.chainId != null && req.chainId != 0L && req.chainId != tx.chainId) {
-            throw RejectedException("请求声明的链 ID ${req.chainId} 与交易内的链 ID ${tx.chainId} 不一致，拒绝签名")
+            throw RejectedException("The chain ID ${req.chainId} declared by the request does not match the chain ID ${tx.chainId} in the transaction. Refusing to sign")
         }
         return Review(account, req.origin, tx, Describer(own, history.onChain(tx.chainId), history.everywhere, account.address).describe(tx))
     }
@@ -71,11 +71,11 @@ object SignLogic {
         val node = Bip32.derive(seed, account.path)
         try {
             val pub = Secp256k1.publicKey(node.key)
-            if (!pub.contentEquals(account.publicKey)) throw RejectedException("派生出的公钥与账户不一致，拒绝签名")
+            if (!pub.contentEquals(account.publicKey)) throw RejectedException("The derived public key does not match the account. Refusing to sign")
             val hash = Keccak.hash(signData)
             val sig = Secp256k1.sign(node.key, hash)
-            check(Secp256k1.verify(Secp256k1.decodePoint(pub), hash, sig.r, sig.s)) { "签名自检失败" }
-            check(Secp256k1.recover(hash, sig.r, sig.s, sig.recId)?.let { Address.fromPublicKey(it.getEncoded(true)) } == account.address) { "签名恢复地址自检失败" }
+            check(Secp256k1.verify(Secp256k1.decodePoint(pub), hash, sig.r, sig.s)) { "The self-check of the signature failed" }
+            check(Secp256k1.recover(hash, sig.r, sig.s, sig.recId)?.let { Address.fromPublicKey(it.getEncoded(true)) } == account.address) { "The self-check of the signature (address recovery) failed" }
             val v = if (tx.type == 0) BigInteger.valueOf(tx.chainId).shiftLeft(1).add(BigInteger.valueOf(35L + sig.recId))
             else BigInteger.valueOf(sig.recId.toLong())
             return sig.rs() + minimalBytes(v)

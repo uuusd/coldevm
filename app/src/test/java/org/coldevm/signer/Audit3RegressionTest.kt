@@ -28,14 +28,14 @@ class Audit3RegressionTest {
     /** EVM-H1: a known ERC-20 approve(x, 0) is still a plain revoke. */
     @Test fun knownErc20ZeroApprovalIsRevoke() {
         val s = approve(usdc, bob, BigInteger.ZERO)
-        assertEquals("撤销授权", s.action)
+        assertEquals("Revoke approval", s.action)
         assertEquals(Risk.INFO, s.worstRisk)
     }
 
     /** EVM-H1: on an unknown contract approve(x, 0) may grant NFT #0; never shown as a revoke. */
     @Test fun unknownContractZeroApprovalIsNotRevoke() {
         val s = approve(nft, bob, BigInteger.ZERO)
-        assertNotEquals("撤销授权", s.action)
+        assertNotEquals("Revoke approval", s.action)
         assertEquals(Risk.DANGER, s.worstRisk)
         assertTrue(s.needsAcknowledgement)
         assertTrue(s.warnings.any { it.first == Risk.DANGER && it.second.contains("#0") })
@@ -45,7 +45,7 @@ class Audit3RegressionTest {
     @Test fun unknownContractZeroAddressApprovalIsNftRevoke() {
         val s = approve(nft, Address.ZERO, BigInteger.valueOf(42))
         assertEquals(Risk.DANGER, s.worstRisk)
-        assertTrue(s.action.startsWith("撤销授权"))
+        assertTrue(s.action.startsWith("Revoke approval"))
         assertTrue(s.warnings.any { it.second.contains("#42") })
     }
 
@@ -121,14 +121,14 @@ class Audit3RegressionTest {
     /** EVM-M2: increaseAllowance says the final allowance is not known offline. */
     @Test fun increaseAllowanceFinalUnknown() {
         val s = reviewGas(usdc, BigInteger.ZERO, 60000, data = call("39509351", word(bob), word(BigInteger.TEN)))
-        assertTrue(s.warnings.any { it.second.contains("现有额度") })
+        assertTrue(s.warnings.any { it.second.contains("current allowance") })
     }
 
     /** EVM-M4: OP Stack chains mention the separate L1 data fee; unknown chains with a huge gas limit warn. */
     @Test fun feeBoundaries() {
-        assertTrue(reviewGas(bob, ETHER, 21000, chain = 10).warnings.any { it.second.contains("L1 数据费") })
-        assertTrue(reviewGas(bob, ETHER, 21000, chain = 1).warnings.none { it.second.contains("L1 数据费") })
-        assertTrue(reviewGas(bob, ETHER, 5_000_000, chain = 777777).warnings.any { it.second.contains("Gas 上限很高") })
+        assertTrue(reviewGas(bob, ETHER, 21000, chain = 10).warnings.any { it.second.contains("L1 data fee") })
+        assertTrue(reviewGas(bob, ETHER, 21000, chain = 1).warnings.none { it.second.contains("L1 data fee") })
+        assertTrue(reviewGas(bob, ETHER, 5_000_000, chain = 777777).warnings.any { it.second.contains("High gas limit") })
     }
 
     /** EVM-L1: safeTransferFrom(…, bytes) must have a strict ABI layout to be decoded. */
@@ -136,14 +136,14 @@ class Audit3RegressionTest {
         fun nftCall(tail: ByteArray) = reviewGas(nft, BigInteger.ZERO, 90000,
             data = call("b88d4fde", word(ACCOUNT0), word(bob), word(BigInteger.ONE), tail))
         val good = word(BigInteger.valueOf(128)) + word(BigInteger.valueOf(3)) + (byteArrayOf(1, 2, 3) + ByteArray(29))
-        assertEquals("NFT 转移", nftCall(good).action)
+        assertEquals("NFT transfer", nftCall(good).action)
         val badOffset = word(BigInteger.valueOf(96)) + word(BigInteger.valueOf(3)) + (byteArrayOf(1, 2, 3) + ByteArray(29))
-        assertEquals("合约调用", nftCall(badOffset).action)
+        assertEquals("Contract call", nftCall(badOffset).action)
         val badLen = word(BigInteger.valueOf(128)) + word(BigInteger.valueOf(999)) + ByteArray(32)
-        assertEquals("合约调用", nftCall(badLen).action)
+        assertEquals("Contract call", nftCall(badLen).action)
         val dirtyPad = word(BigInteger.valueOf(128)) + word(BigInteger.valueOf(3)) + (byteArrayOf(1, 2, 3) + ByteArray(28) + byteArrayOf(9))
-        assertEquals("合约调用", nftCall(dirtyPad).action)
-        assertEquals("NFT 转移", nftCall(word(BigInteger.valueOf(128)) + word(BigInteger.ZERO)).action)
+        assertEquals("Contract call", nftCall(dirtyPad).action)
+        assertEquals("NFT transfer", nftCall(word(BigInteger.valueOf(128)) + word(BigInteger.ZERO)).action)
     }
 
     /** EVM-L1: request ids are 16-byte UUIDs. */
@@ -157,13 +157,13 @@ class Audit3RegressionTest {
     @Test fun approvalKeyFieldsAndAck() {
         val s = approve(usdc, bob, BigInteger.TEN)
         assertTrue(s.needsAcknowledgement)
-        assertTrue(s.keyFields.any { it.label == "被授权方" && it.value.contains(bob.checksummed) })
-        assertTrue(s.keyFields.any { it.label == "授权后的额度" })
+        assertTrue(s.keyFields.any { it.label == "Spender" && it.value.contains(bob.checksummed) })
+        assertTrue(s.keyFields.any { it.label == "Allowance afterwards" })
         val revoke = approve(usdc, bob, BigInteger.ZERO)
         assertTrue(!revoke.needsAcknowledgement)
         val inc = reviewGas(usdc, BigInteger.ZERO, 60000, data = call("39509351", word(bob), word(BigInteger.TEN)))
         assertTrue(inc.needsAcknowledgement)
-        assertTrue(inc.keyFields.any { it.value.contains("现有额度") })
+        assertTrue(inc.keyFields.any { it.value.contains("current allowance") })
     }
 
     private val spEth = Address.parse("0xfE6eb3b609a7C8352A241f7F3A21CEA4e9209B8f")!!
@@ -208,24 +208,24 @@ class Audit3RegressionTest {
 
     /** EVM-R2 (round 3): on an unknown contract the final-allowance field is labelled as the ERC-20 reading only. */
     @Test fun finalAllowanceOnlyUnderErc20() {
-        assertTrue(approve(nft, bob, BigInteger.ZERO).keyFields.none { it.label.startsWith("授权后的额度") })
-        assertTrue(approve(nft, bob, BigInteger.TEN).keyFields.any { it.label == "授权后的额度（如果是 ERC-20）" })
-        assertTrue(approve(usdc, bob, BigInteger.TEN).keyFields.any { it.label == "授权后的额度" })
+        assertTrue(approve(nft, bob, BigInteger.ZERO).keyFields.none { it.label.startsWith("Allowance afterwards") })
+        assertTrue(approve(nft, bob, BigInteger.TEN).keyFields.any { it.label == "Allowance afterwards (if ERC-20)" })
+        assertTrue(approve(usdc, bob, BigInteger.TEN).keyFields.any { it.label == "Allowance afterwards" })
     }
 
     /** EVM-R2 (round 4): the raw approve argument on an unknown contract is not called an allowance. */
     @Test fun unknownApproveArgumentLabel() {
-        assertTrue(approve(nft, bob, BigInteger.TEN).keyFields.any { it.label == "第二参数（ERC-20 额度或 NFT 编号）" })
-        assertTrue(approve(nft, bob, BigInteger.TEN).keyFields.none { it.label == "授权额度" })
-        assertTrue(approve(usdc, bob, BigInteger.TEN).keyFields.any { it.label == "授权额度" })
+        assertTrue(approve(nft, bob, BigInteger.TEN).keyFields.any { it.label == "Second argument (ERC-20 allowance or NFT ID)" })
+        assertTrue(approve(nft, bob, BigInteger.TEN).keyFields.none { it.label == "Allowance" })
+        assertTrue(approve(usdc, bob, BigInteger.TEN).keyFields.any { it.label == "Allowance" })
     }
 
-    /** EVM-R2 (round 5): a huge second argument on an unknown contract is shown as the raw integer, not "无限额度". */
+    /** EVM-R2 (round 5): a huge second argument on an unknown contract is shown as the raw integer, not "unlimited". */
     @Test fun unknownApproveShowsRawInteger() {
         val huge = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
-        val f = approve(nft, bob, huge).keyFields.single { it.label == "第二参数（ERC-20 额度或 NFT 编号）" }
+        val f = approve(nft, bob, huge).keyFields.single { it.label == "Second argument (ERC-20 allowance or NFT ID)" }
         assertEquals(huge.toString(), f.value)
         assertEquals(Risk.DANGER, approve(nft, bob, huge).worstRisk)
-        assertTrue(approve(usdc, bob, huge).keyFields.single { it.label == "授权额度" }.value.contains("无限额度"))
+        assertTrue(approve(usdc, bob, huge).keyFields.single { it.label == "Allowance" }.value.contains("unlimited"))
     }
 }

@@ -11,14 +11,14 @@ import org.coldevm.signer.ur.KeystoneUr
 /** The two EVM path layouts OKX Wallet offers for a Keystone. */
 enum class Scheme(val label: String) {
     /** m/44'/60'/0'/0/i — MetaMask, OKX, most wallets. */
-    STANDARD("标准 (BIP44)"),
+    STANDARD("Standard (BIP44)"),
     /** m/44'/60'/i'/0/0. */
     LEDGER_LIVE("Ledger Live"),
 }
 
 class Account(val scheme: Scheme, val index: Int, val path: DerivationPath, val publicKey: ByteArray) {
     val address: Address = Address.fromPublicKey(publicKey)
-    val label: String get() = if (scheme == Scheme.STANDARD) "账户 ${index + 1}" else "Ledger Live ${index + 1}"
+    val label: String get() = if (scheme == Scheme.STANDARD) "Account ${index + 1}" else "Ledger Live ${index + 1}"
 }
 
 /**

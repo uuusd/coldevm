@@ -1,7 +1,5 @@
 # ColdEVM: an air-gapped EVM transaction signer for Android
 
-English | [简体中文](README.zh-CN.md)
-
 > ⚠️ **Disclaimer**: This software is provided "as is", without warranty of any kind, and **has not been audited by a third party**. You are solely responsible for your keys and funds — start with small amounts. Please report security issues privately as described in [SECURITY.md](SECURITY.md), not as public issues.
 
 Install it on a phone that never goes online (e.g. a Pixel running GrapheneOS). **OKX Wallet**, **Rabby** or **MetaMask** on your online device treats it as a **Keystone hardware wallet**; the two devices talk only through QR codes. It is the EVM sibling of [ColdSol](https://github.com/uuusd/coldsol) and shares its seed storage, scanner and review design.

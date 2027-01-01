@@ -76,7 +76,7 @@ class AuditRegressionTest {
         val base = signRequest(eip1559Tx(1, 0, bob, ETHER), 4)
         repeat(100_000) {
             val m = base.copyOf().also { b -> repeat(1 + rnd.nextInt(4)) { b[rnd.nextInt(b.size)] = rnd.nextInt(256).toByte() } }
-            // Exceptions are shown as "无法解析"; an Error (OutOfMemoryError) would crash the app.
+            // Exceptions are shown as "Cannot parse"; an Error (OutOfMemoryError) would crash the app.
             try { SignLogic.review(KeystoneUr.decodeSignRequest(m), MFP, KEYS) } catch (_: Exception) {}
         }
         // Hostile input must not leave process-wide state behind: our own encodings are unchanged afterwards.
@@ -101,7 +101,7 @@ class AuditRegressionTest {
         assertEquals(Risk.INFO, review(eip1559Tx(137, 0, bob, ETHER, gas = 21000, maxFee = GWEI.multiply(BigInteger.valueOf(300)))).summary.worstRisk)
         // Fee above a (non-dust) amount sent.
         val small = review(eip1559Tx(1, 0, bob, BigInteger.TEN.pow(14), maxFee = GWEI.multiply(BigInteger.valueOf(200))))
-        assertTrue(small.summary.warnings.any { it.second.contains("高于转账金额") })
+        assertTrue(small.summary.warnings.any { it.second.contains("higher than the amount sent") })
     }
 
     /** Finding L2: accounts beyond the first ten are still recognised as one's own. */
@@ -148,7 +148,7 @@ class AuditRegressionTest {
         assertTrue(s.headlines.isEmpty())
         assertTrue(s.recipients.isEmpty())
         assertEquals(Risk.DANGER, s.worstRisk)
-        assertEquals("合约调用", s.action)
+        assertEquals("Contract call", s.action)
     }
 
     /** Audit #2 L2: an absurd finite approval to a recognised protocol is red, an exact one stays yellow. */
@@ -167,7 +167,7 @@ class AuditRegressionTest {
     @Test fun protocolAssetsKnown() {
         val dai = Address.parse("0x6b175474e89094c44da98b954eedeac495271d0f")!!
         val s = review(eip1559Tx(1, 0, dai, BigInteger.ZERO, call("a9059cbb", word(bob), word(ETHER.multiply(BigInteger.valueOf(25)))), gas = 60000)).summary
-        assertEquals("转账 DAI", s.action)
+        assertEquals("Transfer DAI", s.action)
         assertEquals("25 DAI", s.headlines.single().amount)
         assertEquals(Risk.INFO, s.worstRisk)
     }

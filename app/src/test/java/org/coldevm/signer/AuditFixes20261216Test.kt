@@ -40,7 +40,7 @@ class AuditFixes20261216Test {
     }
 
     @Test fun pbkdf2MatchesBouncyCastle() {
-        val passphrases = listOf("", "TREZOR", "pässwörd", "密码 with spaces", "x".repeat(1024))
+        val passphrases = listOf("", "TREZOR", "pässwörd", "\u5bc6\u7801 with spaces", "x".repeat(1024))
         for (pass in passphrases) {
             for (words in listOf(ABANDON, List(24) { "zoo" })) {
                 val mnemonic = Normalizer.normalize(words.joinToString(" "), Normalizer.Form.NFKD).toByteArray()
