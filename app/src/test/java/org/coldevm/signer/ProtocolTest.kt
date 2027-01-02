@@ -53,8 +53,30 @@ class ProtocolTest {
 
         val w = review(43114, aavePoolAvax, call(Protocols.AAVE_WITHDRAW, word(usdcAvax), word(max), word(me)))
         assertEquals(Risk.INFO, w.worstRisk)
-        assertTrue(w.effect!!.startsWith("Withdraw all"))
+        assertTrue(w.effect!!.startsWith("Withdraw all USDC from"))
         assertTrue(w.headlines.isEmpty())
+    }
+
+    /** Withdrawing everything must still say what is withdrawn, on the first screen. */
+    @Test fun withdrawAllNamesTheAsset() {
+        fun all(asset: Address) = review(43114, aavePoolAvax, call(Protocols.AAVE_WITHDRAW, word(asset), word(max), word(me)))
+        val usdt = Address.parse("0x9702230a8ea53601f5cd2dc00fdbc13d4df4a8c7")!!
+        for ((asset, name) in listOf(usdcAvax to "USDC", usdt to "USDT")) {
+            val s = all(asset)
+            assertEquals(Risk.INFO, s.worstRisk)
+            assertTrue(s.effect!!, s.effect!!.startsWith("Withdraw all $name from"))
+            assertEquals("${asset.checksummed} ($name)", s.keyFields.single { it.label == "Asset contract" }.value)
+        }
+        val s = all(bob)
+        assertEquals(Risk.WARN, s.worstRisk)
+        assertTrue(s.effect!!.startsWith("Withdraw all of an unknown token"))
+        assertEquals(bob.checksummed, s.keyFields.single { it.label == "Asset contract" }.value)
+    }
+
+    @Test fun approvalForAllShowsOperatorAndContractFirst() {
+        val s = review(1, usdcAvax, call("a22cb465", word(bob), word(BigInteger.ONE)))
+        assertEquals(Risk.DANGER, s.worstRisk)
+        assertEquals(listOf(usdcAvax.checksummed, bob.checksummed), s.keyFields.filter { it.label == "NFT contract" || it.label == "Operator" }.map { it.value })
     }
 
     @Test fun fundsToSomeoneElseAreRed() {

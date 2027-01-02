@@ -306,8 +306,8 @@ class Describer(
             SEL_SET_APPROVAL_FOR_ALL -> {
                 args.expect(2)
                 val operator = args.address(0); val approved = args.bool(1)
-                fields += Field("NFT contract", contract.checksummed, highlight = true)
-                fields += Field("Operator", operator.checksummed, highlight = true)
+                fields += Field("NFT contract", contract.checksummed, highlight = true, key = true)
+                fields += Field("Operator", operator.checksummed, highlight = true, key = true)
                 if (approved) {
                     warnings += Risk.DANGER to "setApprovalForAll: allows ${operator.checksummed} to take all your NFTs/assets in this contract. This is one of the most common phishing methods."
                     Triple("Approve everything (setApprovalForAll)", "Let the operator take all NFTs", false)
@@ -370,16 +370,20 @@ class Describer(
             else if (signer != null && a != signer) warnings += Risk.WARN to "The $role is another account on this device ($mine), not the account that signs"
         }
         fun assetAmount(asset: Address, v: BigInteger): String {
-            if (v == MAX_UINT) return "all"
             val t = Tokens.find(tx.chainId, asset)
+            // "all" has no number to compare, so the asset itself has to be read: name and contract on the first screen.
+            if (v == MAX_UINT && t != null) {
+                fields += Field("Asset contract", "${asset.checksummed} (${t.symbol})", key = true)
+                return "all ${t.symbol}"
+            }
             if (t == null) {
                 fields += Field("Asset contract", asset.checksummed, highlight = true, key = true)
                 warnings += Risk.WARN to "The asset ${asset.checksummed} is not in the built-in token list; the amount is shown as a raw integer"
-                return "$v (raw amount)"
+                return if (v == MAX_UINT) "all of an unknown token" else "$v (raw amount)"
             }
             return "${amount(v, t.decimals)} ${t.symbol}"
         }
-        fun units(v: BigInteger, decimals: Int, sym: String?) = if (v == MAX_UINT) "all" else "${amount(v, decimals)} ${sym ?: ""}".trim()
+        fun units(v: BigInteger, decimals: Int, sym: String?) = "${if (v == MAX_UINT) "all" else amount(v, decimals)} ${sym ?: ""}".trim()
         // Aave V3's WrappedTokenGatewayV3 ignores this argument and always uses the pool fixed when it was deployed;
         // it is shown as what it is, an argument, and an unrecognised value is still treated as suspicious.
         fun poolMatches(pool: Address) {
